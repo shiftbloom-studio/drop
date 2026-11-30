@@ -2,7 +2,7 @@
 
 Private file sharing on Cloudflare. Upload, get a link, it expires. Malware and content checks built in.
 
-**Live:** [drop.shiftbloom.studio](https://drop.shiftbloom.studio) · **License:** AGPL-3.0-or-later
+**Live:** [drop.shiftbloom.studio](https://drop.shiftbloom.studio) · **License:** MIT
 
 drop is where shiftbloom studio's screenshots go before they get sent anywhere. It's one Cloudflare Worker, or one Node.js process if you'd rather run it yourself. Files land in R2 (or a folder on disk) and you get back a five-character link on your own domain. Text pastes and short URLs use the same kind of link, and ShareX can upload to it directly.
 
@@ -78,7 +78,7 @@ Settings that both share (vars on Cloudflare, environment variables on Node.js):
 | `API_TOKEN` | required, master token (a secret on Cloudflare) |
 | `MAX_MULTIPART_MB` / `MAX_STREAM_MB` | upload limits, default `95` / `500` |
 | `OPERATOR_NAME`, `OPERATOR_URL`, `OPERATOR_PLACE` | who runs the instance, shown in the footer and the page metadata. Without them the pages name nobody. |
-| `SOURCE_URL` | where your copy of the code lives (AGPL section 13). Defaults to this repository. |
+| `SOURCE_URL` | where your copy of the code lives (the footer source link). Defaults to this repository. |
 | `ABUSE_EMAIL`, `LEGAL` | report link and legal pages, see [Legal pages](#legal-pages) |
 | `MB_AUTH_KEY` | optional MalwareBazaar lookups |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | optional [token requests](#token-requests) and [public uploads](#public-uploads) |
@@ -350,9 +350,9 @@ Please don't report vulnerabilities in public issues. Use GitHub's private vulne
 
 Copyright © 2026 shiftbloom studio and contributors.
 
-drop is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+drop is free software: you can redistribute it and/or modify it under the terms of the [MIT License](LICENSE).
 
-If you run a modified version for others over a network, AGPL section 13 requires you to offer those users your source code. The footer's *source* link exists for this. Set `SOURCE_URL` to your fork.
+The footer *source* link points at this repository. Set `SOURCE_URL` to your fork.
 
 ---
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /** Structure checks for anonymous image uploads, with no bindings: where an image really ends, how many
  * frames a GIF has, and every frame of a GIF as a small PNG for the sensitive content check.
  * Unit-tested in test/frames.test.ts. */
