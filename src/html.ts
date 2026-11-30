@@ -99,10 +99,10 @@ function operatorMark(cls = "sb") {
 
 const topbar = (right = "") => `<header class="top"><a class="brand" href="/" aria-label="${esc(BRAND.operator ? `drop - ${BRAND.operator.name}` : "drop")}">${bloom({ size: 30, id: "tb" })}<span class="word">drop<i>.</i></span></a>${right}</header>`;
 
-/** AGPL §13: users interacting over a network must be offered the source. Set SOURCE_URL to your fork. */
+/** Source link: users interacting over a network must be offered the source. Set SOURCE_URL to your fork. */
 const sourceUrl = () => BRAND.sourceUrl;
 
-const footer = (lang: "en" | "de" = "en") => `<footer class="foot"><p>${lang === "de" ? "drop ist Open Source unter AGPL-3.0." : "drop is open source under AGPL-3.0."} <a href="${esc(sourceUrl())}">${lang === "de" ? "Zum Code" : "Read the code"}</a>${UI.legal ? (lang === "de" ? ` · <a href="/nutzungsbedingungen">Nutzungsbedingungen</a> · <a href="/inhaltsrichtlinie">Inhaltsrichtlinie</a> · <a href="/datenschutz">Datenschutz</a> · <a href="/impressum">Impressum</a>` : ` · <a href="/terms">Terms</a> · <a href="/content-policy">Content policy</a> · <a href="/privacy">Privacy</a> · <a href="/imprint">Imprint</a>`) : ""}</p>${BRAND.operator ? `<p>${operatorMark()}${BRAND.operator.place ? ` · ${esc(BRAND.operator.place)}` : ""}</p>` : ""}</footer>`;
+const footer = (lang: "en" | "de" = "en") => `<footer class="foot"><p>${lang === "de" ? "drop ist Open Source unter der MIT-Lizenz." : "drop is open source under the MIT License."} <a href="${esc(sourceUrl())}">${lang === "de" ? "Zum Code" : "Read the code"}</a>${UI.legal ? (lang === "de" ? ` · <a href="/nutzungsbedingungen">Nutzungsbedingungen</a> · <a href="/inhaltsrichtlinie">Inhaltsrichtlinie</a> · <a href="/datenschutz">Datenschutz</a> · <a href="/impressum">Impressum</a>` : ` · <a href="/terms">Terms</a> · <a href="/content-policy">Content policy</a> · <a href="/privacy">Privacy</a> · <a href="/imprint">Imprint</a>`) : ""}</p>${BRAND.operator ? `<p>${operatorMark()}${BRAND.operator.place ? ` · ${esc(BRAND.operator.place)}` : ""}</p>` : ""}</footer>`;
 
 // ---------- landing ----------
 
@@ -118,7 +118,7 @@ function landingMeta(origin: string) {
     operatingSystem: "Web, Windows (ShareX)",
     inLanguage: "en",
     isAccessibleForFree: true,
-    license: "https://www.gnu.org/licenses/agpl-3.0.html",
+    license: "https://opensource.org/licenses/MIT",
     offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
     ...(o ? { publisher: { "@type": "Organization", ...(o.url ? { "@id": `${trimTrailingSlashes(o.url)}/#org` } : {}), name: o.name, ...(o.url ? { url: o.url } : {}) } } : {}),
     sameAs: [sourceUrl()],
@@ -459,7 +459,7 @@ body{width:1200px;height:630px;overflow:hidden}
 export function llmsTxt(origin: string) {
   return `# drop
 
-> drop is a small, self-hostable file host, pastebin and URL shortener${BRAND.operator ? `, run here by ${BRAND.operator.name}` : ""}. It runs on Cloudflare Workers or as a Node.js server. Licensed AGPL-3.0-or-later.
+> drop is a small, self-hostable file host, pastebin and URL shortener${BRAND.operator ? `, run here by ${BRAND.operator.name}` : ""}. It runs on Cloudflare Workers or as a Node.js server. Licensed MIT.
 
 - Purpose: share screenshots, files, text snippets and long URLs as short links; built for ShareX, works with curl.
 - Limits: ${UI.public ? "visitors without a token can upload images and plain text through the start page (Turnstile check, per-IP limits, deleted after 12 hours at the latest); everything else needs an API token" : "uploads need the owner's API token (this is not a public anonymous upload service)"}; viewing is open only to whoever has a link, there is no public listing; items can expire (10m to 1y or never); multipart uploads up to 95 MB, raw PUT up to 500 MB.

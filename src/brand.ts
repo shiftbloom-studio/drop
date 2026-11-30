@@ -2,7 +2,7 @@
  * Who runs this instance and where its source lives. Everything here comes from config
  * (Worker vars or environment variables), so a self-hosted copy never shows someone else's name.
  *
- * - SOURCE_URL: the code users are offered under AGPL section 13. Point it at your fork.
+ * - SOURCE_URL: the code users are offered under the footer source link. Point it at your fork.
  * - OPERATOR_NAME, OPERATOR_URL, OPERATOR_PLACE: shown in the footer and as publisher in the metadata.
  * - BRAND=shiftbloom: the upstream preset (shiftbloom studio wordmark and copy), used by drop.shiftbloom.studio.
  */
