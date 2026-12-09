@@ -90,7 +90,7 @@ describe("robotsTxt", () => {
   it("allows search but not AI training", () => {
     expect(txt).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=no");
     expect(txt).toMatch(/User-agent: GPTBot\n[\s\S]*User-agent: Diffbot\nDisallow: \/\n/);
-    expect(txt).toContain("Disallow: /request/");
+    expect(txt).toMatch(/^Disallow: \/request$/m);
     expect(txt).toContain("Sitemap: https://drop.example/sitemap.xml");
   });
 });

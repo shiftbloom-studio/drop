@@ -29,8 +29,8 @@ export function brandFrom(env: BrandEnv = {}): Brand {
       sourceUrl,
       operator: { name: "shiftbloom studio", url: "https://shiftbloom.studio", place: "hamburg" },
       studioWordmark: true,
-      siteTitle: "drop. · shiftbloom studio",
-      description: "The file host behind shiftbloom studio’s screenshot links. It runs on a single Cloudflare Worker, and the code is on GitHub.",
+      siteTitle: "drop. · File host, pastebin and URL shortener · shiftbloom studio",
+      description: "Share screenshots and text as five-character links, no account needed. A free, open-source file host, pastebin and URL shortener that works with ShareX.",
     };
   }
   const name = text(env.OPERATOR_NAME);
