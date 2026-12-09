@@ -91,7 +91,7 @@ export const robotsTxt = (origin: string) =>
     "Allow: /",
     "Disallow: /api/",
     "Disallow: /d/",
-    "Disallow: /request",
+    "Disallow: /request/",
     "",
     ...AI_TRAINING_BOTS.map((b) => `User-agent: ${b}`),
     "Disallow: /",
