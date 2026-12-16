@@ -87,9 +87,9 @@ describe("request pages", () => {
 
 describe("robotsTxt", () => {
   const txt = robotsTxt("https://drop.example");
-  it("allows search but not AI training", () => {
-    expect(txt).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=no");
-    expect(txt).toMatch(/User-agent: GPTBot\n[\s\S]*User-agent: Diffbot\nDisallow: \/\n/);
+  it("allows search, AI answers and AI training", () => {
+    expect(txt).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=yes");
+    expect(txt).not.toContain("GPTBot");
     expect(txt).toContain("Disallow: /request/");
     expect(txt).toContain("Sitemap: https://drop.example/sitemap.xml");
   });
