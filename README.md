@@ -52,7 +52,7 @@ The same code also runs on Node.js. `src/node/` provides each binding with a loc
 | `DB` | D1 | `drop-db` | `items` table, source of truth |
 | `LINKS` | KV | any | cache `i:<id>`, TTL = expiry |
 | `JOBS` | Queue | `drop-jobs` | thumbnail + AI jobs |
-| `AI` | Workers AI | – | optional, `AI_MODEL` overrides `@cf/moondream/moondream3.1-9B-A2B` |
+| `AI` | Workers AI | – | optional, `AI_MODEL` overrides `@cf/moondream/moondream3.1-9B-A2B`; `AI_DAILY_NEURONS` caps the image check per UTC day (default `5000`, `0` = no cap). Once spent, images without a token are refused until the next day and token uploads skip alt text and the NSFW flag. The same bytes are checked once (verdict cached by SHA-256 for 30 days). |
 | `IMAGES` | Images | – | optional, thumbnails |
 | `API_TOKEN` | secret | – | master token for uploads and the API |
 | `MAX_MULTIPART_MB` / `MAX_STREAM_MB` | vars | `95` / `500` | upload limits |

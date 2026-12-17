@@ -11,6 +11,7 @@ import { CLAIM_WINDOW, KEEP_REQUESTS, MAX_PENDING, isClaimCode, newApiToken, new
 import { imageEnd, gifInfo, gifFrames, encodePng, isAnimatedStill } from "./frames";
 import { sniff, blockReason, effectiveType, INLINE_TYPES, stripJpegLocation, stripPngLocation, inspectZip } from "./safety";
 import { brandFrom, type BrandEnv } from "./brand";
+import { callsFor, cachedVerdict, dailyBudget, neuronsUsed, pruneAiTables, spendNeurons, storeVerdict, verdictCovers, withinBudget } from "./aibudget";
 import { CHECKING, NOT_CHECKED, limitKey, PUBLIC_ACTION, PUBLIC_ID_LENGTH, PUBLIC_OWNER, PUBLIC_PREFIX, publicEnabled, publicExpiry, publicLimits, publicTypeAllowed, publicNameMatches, PUBLIC_TYPES, PUBLIC_GIF_MAX_FRAMES, PUBLIC_GIF_MAX_PIXELS, PUBLIC_GIF_MAX_WORK, usageKey, utcDay, withinDailyCap, type PublicEnv, type PublicLimits } from "./public";
 import { mandatePrincipal, type MandateEnv } from "./mandate";
 import { randomString, timingSafeEqual, parseExpiry, extOf, isAuthed, isNamedToken, requestToken, sha256Hex, tokenUsable, sanitizeName, robotsTxt, trimTrailingSlashes, ownerFilter, canManage, MASTER_OWNER, type Principal } from "./util";
@@ -26,6 +27,8 @@ export interface Env extends BrandEnv, PublicEnv, MandateEnv, PostHogEnv {
   MAX_MULTIPART_MB?: string;
   MAX_STREAM_MB?: string;
   AI_MODEL?: string;
+  /** Daily budget of the image check in neurons (default 5000, "0" = no cap). */
+  AI_DAILY_NEURONS?: string;
   /** Rate limiters (optional): failed token attempts and unknown ids, both per IP. */
   AUTH_RL?: RateLimit;
   MISS_RL?: RateLimit;
@@ -70,7 +73,8 @@ export interface Item {
   /** 'master' or the api_tokens.id that uploaded it; null for items from before owners were recorded. */
   owner?: string | null;
 }
-type Job = { type: "analyze" | "scan"; id: string };
+/** `fresh` skips the verdict cache (an operator's re-scan). */
+type Job = { type: "analyze" | "scan"; id: string; fresh?: boolean };
 const IMAGE_TYPES = /^image\/(jpeg|png|gif|webp|avif|bmp)$/;
 
 // ---------- helpers ----------
@@ -239,6 +243,12 @@ async function handleUpload(req: Request, env: Env, ctx: ExecutionContext, p: Pr
     if (pub) {
       const bad = publicFileProblem(name, mime, bytes);
       if (bad) return err(bad.status, bad.message);
+      // an image without a token opens only after the AI check, so it isn't taken once today's budget is spent
+      if (env.AI && IMAGE_TYPES.test(mime)) {
+        const calls = callsFor(mime === "image/gif" ? gifInfo(bytes)?.frames ?? 0 : 0);
+        if (!withinBudget(await neuronsUsed(env.DB), calls, dailyBudget(env)))
+          return err(503, "Images without a token can\u2019t be checked any more today. Try again tomorrow, or upload with a token.");
+      }
       // anything appended after the image itself (an archive behind a JPEG, say) is cut off
       const end = mime.startsWith("image/") ? imageEnd(mime, bytes)! : bytes.length;
       if (end < bytes.length) bytes = bytes.slice(0, end);
@@ -527,7 +537,7 @@ function toBase64(buf: ArrayBuffer) {
 
 const SENSITIVE_QUESTION = "Does this image contain nudity, sexual content or graphic gore? Answer only yes or no.";
 
-async function analyze(env: Env, id: string) {
+async function analyze(env: Env, id: string, fresh = false) {
   const it = await env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(id).first<Item>();
   if (!it || !it.r2_key) return;
   const obj = await env.FILES.get(it.r2_key);
@@ -564,33 +574,53 @@ async function analyze(env: Env, id: string) {
     aiMime = it.mime!;
   }
   let checked = false;
-  if (env.AI && aiInput) {
+  // a public GIF is checked frame by frame; everything else by its still
+  const needsFrames = it.owner === PUBLIC_OWNER && it.mime === "image/gif";
+  const cached = fresh ? null : await cachedVerdict(env.DB, it.sha256);
+  if (verdictCovers(cached, needsFrames)) {
+    // the same bytes were checked before: reuse the answer, no model call (and so no alt text)
+    it.nsfw = cached!.nsfw;
+    checked = true;
+  } else if (env.AI && aiInput) {
     const model = (env.AI_MODEL || "@cf/moondream/moondream3.1-9B-A2B") as any;
     const image = `data:${aiMime};base64,${toBase64(aiInput)}`;
     // the binding may return the payload directly or wrapped in { result }
     const pick = (r: any, k: string) => r?.[k] ?? r?.result?.[k];
-    try {
-      const cap: any = await phAi(env, null, { model, properties: { task: "caption" } }, () => env.AI!.run(model, { task: "caption", image, caption_length: "short", stream: false } as any));
-      const caption = pick(cap, "caption");
-      if (caption) it.alt = String(caption).trim().slice(0, 500);
-    } catch (e) { console.warn("caption failed", id, String(e)); }
-    try {
-      const q: any = await phAi(env, null, { model, properties: { task: "sensitive_check" } }, () => env.AI!.run(model, {
-        task: "query", image, reasoning: false, max_tokens: 5, temperature: 0, stream: false,
-        question: SENSITIVE_QUESTION,
-      } as any));
-      const answer = pick(q, "answer");
-      if (answer) { it.nsfw = /^\s*yes/i.test(String(answer)) ? 1 : 0; checked = true; }
-    } catch (e) { console.warn("nsfw check failed", id, String(e)); }
+    const budget = dailyBudget(env);
+    // every call is counted first; once the budget is spent the check stops and counts as not run
+    const take = async () => {
+      if (!withinBudget(await neuronsUsed(env.DB), 1, budget)) return false;
+      await spendNeurons(env.DB);
+      return true;
+    };
+    let framesDone = 0;
+    if (await take()) {
+      try {
+        const cap: any = await phAi(env, null, { model, properties: { task: "caption" } }, () => env.AI!.run(model, { task: "caption", image, caption_length: "short", stream: false } as any));
+        const caption = pick(cap, "caption");
+        if (caption) it.alt = String(caption).trim().slice(0, 500);
+      } catch (e) { console.warn("caption failed", id, String(e)); }
+    }
+    if (await take()) {
+      try {
+        const q: any = await phAi(env, null, { model, properties: { task: "sensitive_check" } }, () => env.AI!.run(model, {
+          task: "query", image, reasoning: false, max_tokens: 5, temperature: 0, stream: false,
+          question: SENSITIVE_QUESTION,
+        } as any));
+        const answer = pick(q, "answer");
+        if (answer) { it.nsfw = /^\s*yes/i.test(String(answer)) ? 1 : 0; checked = true; }
+      } catch (e) { console.warn("nsfw check failed", id, String(e)); }
+    } else console.warn("image check skipped: daily AI budget spent", id);
     // An animated GIF uploaded without a token: the still above is only its first frame, so every frame
     // that looks different from the one before goes through the same question. One "yes" holds the file,
-    // and a frame that gets no answer leaves it unchecked (held too).
-    if (checked && it.nsfw !== 1 && it.owner === PUBLIC_OWNER && it.mime === "image/gif") {
+    // and a frame that gets no answer (or no budget) leaves it unchecked (held too).
+    if (checked && it.nsfw !== 1 && needsFrames) {
       try {
         const gif = new Uint8Array(await (await env.FILES.get(it.r2_key))!.arrayBuffer());
         let frames = 0;
         for (const f of gifFrames(gif)) {
           frames++;
+          if (!(await take())) { checked = false; console.warn("gif frame check stopped: daily AI budget spent", id); break; }
           const png = await encodePng(f.width, f.height, f.rgb);
           const q: any = await phAi(env, null, { model, properties: { task: "sensitive_check_frame" } }, () => env.AI!.run(model, {
             task: "query", image: `data:image/png;base64,${toBase64(png.buffer as ArrayBuffer)}`, reasoning: false, max_tokens: 5, temperature: 0, stream: false,
@@ -601,11 +631,13 @@ async function analyze(env: Env, id: string) {
           if (/^\s*yes/i.test(String(answer))) { it.nsfw = 1; break; }
         }
         if (!frames) checked = false;
+        else if (checked) framesDone = 1;
       } catch (e) {
         checked = false;
         console.warn("gif frame check failed", id, String(e));
       }
     }
+    if (checked) await storeVerdict(env.DB, it.sha256, { nsfw: it.nsfw ?? 0, frames: framesDone });
   }
   await env.DB.prepare("UPDATE items SET thumb_key = ?, alt = ?, nsfw = ?, width = ?, height = ? WHERE id = ?").bind(it.thumb_key, it.alt, it.nsfw, it.width ?? null, it.height ?? null, id).run();
   // a public image opens only once the sensitive content check has answered "no". If it flagged the image,
@@ -621,7 +653,7 @@ async function analyze(env: Env, id: string) {
 
 /** Background safety pass for every upload: content hash, archive contents, optional malware hash lookup.
  * Runs as a Queue consumer (on Node.js: the in-process queue), never in the uploader's browser. Images go on to `analyze`. */
-async function scanFile(env: Env, id: string) {
+async function scanFile(env: Env, id: string, fresh = false) {
   const it = await env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(id).first<Item>();
   if (!it || !it.r2_key || it.kind !== "file") return;
   const obj = await env.FILES.get(it.r2_key);
@@ -662,9 +694,9 @@ async function scanFile(env: Env, id: string) {
   await env.DB.prepare("UPDATE items SET sha256 = ?, blocked = ? WHERE id = ?").bind(sha256, blocked, id).run();
   Object.assign(it, { sha256, blocked });
   await cacheItem(env, it);
-  if (blocked === CHECKING) await analyze(env, id);
+  if (blocked === CHECKING) await analyze(env, id, fresh);
   else if (blocked) console.warn("file on hold", id, blocked.split(":")[0]);
-  else if (IMAGE_TYPES.test(it.mime || "")) await analyze(env, id);
+  else if (IMAGE_TYPES.test(it.mime || "")) await analyze(env, id, fresh);
 }
 
 async function cleanup(env: Env) {
@@ -678,6 +710,7 @@ async function cleanup(env: Env) {
   }
   // daily counters of public uploads are only needed for the current day
   await env.DB.prepare("DELETE FROM public_usage WHERE day < ?").bind(utcDay() - 1).run().catch(() => null); // table missing until migration 0007
+  await pruneAiTables(env.DB);
   return expired;
 }
 
@@ -805,7 +838,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       if (who.check) { const no = await who.check({ action: m === "DELETE" ? "delete" : "list", path: it.name ?? "" }); if (no) return no; }
       if (m === "DELETE") { await deleteItem(env, it); void phCapture(env, ctx, "item_deleted", { kind: it.kind, by: "api", via: viaOf(who) }); return json({ deleted: it.id }); }
       if (m === "GET") return json({ ...it, ...links(req, it) });
-      if (m === "POST" && url.searchParams.get("reanalyze") !== null) { await env.JOBS.send({ type: "scan", id: it.id }); return json({ queued: it.id }); }
+      if (m === "POST" && url.searchParams.get("reanalyze") !== null) { await env.JOBS.send({ type: "scan", id: it.id, fresh: true }); return json({ queued: it.id }); }
       if (m === "POST" && url.searchParams.get("release") !== null) {
         // releasing a quarantined file overrides the scanners, so only the operator's master token may do it
         if (!who.master) return err(403, "only the operator can release a file on hold");
@@ -890,8 +923,8 @@ export default {
   async queue(batch: MessageBatch<Job>, env: Env, ctx: ExecutionContext) {
     for (const msg of batch.messages) {
       try {
-        if (msg.body.type === "scan") await scanFile(env, msg.body.id);
-        else if (msg.body.type === "analyze") await analyze(env, msg.body.id);
+        if (msg.body.type === "scan") await scanFile(env, msg.body.id, msg.body.fresh);
+        else if (msg.body.type === "analyze") await analyze(env, msg.body.id, msg.body.fresh);
         msg.ack();
       } catch (e) {
         console.error("job failed", msg.body, String(e));
