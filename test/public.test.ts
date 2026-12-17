@@ -220,9 +220,16 @@ describe("public uploads on Node.js", () => {
     answer = () => ({ answer: "yes" });
     await reanalyze(a.id); await drop.queue.idle();
     expect(await blocked(a.id)).toBe("flagged as sensitive");
+    // (this test uploads more than the daily cap allows, so start the counter over)
+    await drop.env.DB.prepare("DELETE FROM public_usage").run();
+    // the same bytes again: the cached verdict holds it without a new model call
+    const again = await (await up(png, "again.png")).json() as { id: string };
+    await drop.queue.idle();
+    expect(await blocked(again.id)).toBe("flagged as sensitive");
     // a clean answer releases a fresh upload
     answer = () => ({ result: { answer: "no" } });
-    const b = await (await up(png, "b.png")).json() as { id: string };
+    const other = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+    const b = await (await up(other, "b.png")).json() as { id: string };
     await drop.queue.idle();
     expect(await blocked(b.id)).toBeNull();
     expect(await status(b.id)).toBe(200);
