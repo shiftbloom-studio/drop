@@ -427,6 +427,29 @@ async function serveRaw(req: Request, env: Env, it: Item, download: boolean) {
   return new Response(req.method === "HEAD" ? null : obj.body, { headers: h });
 }
 
+/**
+ * Cloudflare's CSAM Scanning Tool (a zone setting) hashes images as they enter the zone cache, but a
+ * Worker's own responses never pass through that cache. So every image drop serves is also written
+ * to the cache once per data center, under the URL that was asked for. drop never answers from that
+ * copy: holds, expiry and deletion work exactly as before. Only on Workers (the Node build skips it).
+ */
+function feedCsamScan(req: Request, env: Env, ctx: ExecutionContext, it: Item) {
+  if (req.method !== "GET" || !it.r2_key || !IMAGE_TYPES.test(it.mime || "")) return;
+  if ((globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent !== "Cloudflare-Workers") return;
+  const url = new URL(req.url);
+  url.search = "";
+  const key = new Request(url.toString(), { method: "GET" });
+  ctx.waitUntil((async () => {
+    const cache = caches.default;
+    if (await cache.match(key)) return;
+    const obj = await env.FILES.get(it.r2_key!);
+    if (!obj) return;
+    const h = safeRawHeaders(it, obj, false);
+    h.set("content-length", String(obj.size));
+    await cache.put(key, new Response(obj.body, { headers: h }));
+  })().catch((e) => console.warn("csam cache feed failed", String(e).slice(0, 200))));
+}
+
 async function serveThumb(req: Request, env: Env, it: Item) {
   if (it.thumb_key) {
     const obj = await env.FILES.get(it.thumb_key);
@@ -876,6 +899,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (sub === "thumb") return serveThumb(req, env, it);
     if (sub === "raw" || sub === "dl" || direct) {
       if (it.kind === "link") return Response.redirect(it.target!, 302);
+      feedCsamScan(req, env, ctx, it);
       return serveRaw(req, env, it, sub === "dl");
     }
     return serveView(req, env, ctx, it);
