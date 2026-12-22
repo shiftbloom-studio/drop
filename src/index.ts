@@ -168,7 +168,8 @@ const thumbKeys = (id: string) => [`t/${id}.webp`, `${PUBLIC_PREFIX}t/${id}.webp
 
 async function deleteItem(env: Env, it: Item) {
   // a scan may be writing the thumbnail right now, so its key is deleted even when the row doesn't name it yet
-  await env.FILES.delete([...(it.r2_key ? [it.r2_key] : []), ...(it.kind === "file" ? thumbKeys(it.id) : [])]);
+  const keys = [...(it.r2_key ? [it.r2_key] : []), ...(it.kind === "file" ? thumbKeys(it.id) : [])];
+  if (keys.length) await env.FILES.delete(keys); // a short link has nothing in storage
   // the row goes before the KV copy: a scan that still finds the row has then written KV before this delete
   await env.DB.prepare("DELETE FROM items WHERE id = ?").bind(it.id).run();
   try {

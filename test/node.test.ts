@@ -203,6 +203,17 @@ describe("drop on Node.js", () => {
     const go = await fetch(sj.url, { redirect: "manual" });
     expect(go.status).toBe(302);
     expect(go.headers.get("location")).toBe("https://example.com/x");
+    // a link has no stored file, so deleting it must not send storage an empty list
+    const files = drop.env.FILES as unknown as FsBucket;
+    const asked: unknown[] = [];
+    const original = files.delete;
+    files.delete = async (keys) => { asked.push(keys); return original.call(files, keys); };
+    try {
+      const id = new URL(sj.url).pathname.slice(1);
+      expect((await fetch(`${drop.url}/api/items/${id}`, { method: "DELETE", headers: auth() })).status).toBe(200);
+      expect((await fetch(sj.url, { redirect: "manual" })).status).toBe(404);
+    } finally { files.delete = original; }
+    expect(asked).toEqual([]);
   });
 
   it("keeps each named token's history private and lets only the master token release files", async () => {
