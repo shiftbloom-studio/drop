@@ -298,12 +298,13 @@ const CRC = (() => {
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
   return t;
 })();
-function crc32(parts: Uint8Array[]) {
-  let c = 0xffffffff;
+/** `seed` is the CRC of the bytes before `parts`, for data that arrives in pieces. */
+export function crc32(parts: Uint8Array[], seed = 0) {
+  let c = seed ^ 0xffffffff;
   for (const b of parts) for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
-const be32 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+export const be32 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
 function chunk(type: string, data: Uint8Array): Uint8Array[] {
   const t = new TextEncoder().encode(type);
   return [be32(data.length), t, data, be32(crc32([t, data]))];

@@ -1,5 +1,6 @@
 /** File safety checks that need no bindings: type sniffing, the executable denylist, GPS removal
  * and archive inspection. Unit-tested in test/safety.test.ts. */
+import { be32, crc32 } from "./frames";
 
 /** What the first bytes of a file say it is. `null` when nothing matched. */
 export function sniff(b: Uint8Array): string | null {
@@ -207,6 +208,104 @@ export function stripPngLocation(src: Uint8Array): { bytes: Uint8Array; changed:
   } catch {
     return { bytes: src, changed: false };
   }
+}
+
+/**
+ * The same removal for uploads that are streamed to storage. Nothing but the current JPEG segment (64 KB at
+ * most) is held in memory, and the length never changes, because R2 needs it up front: GPS and XMP bytes are
+ * overwritten with zeros, and a blanked PNG chunk gets a private type ("drOp") that viewers skip. Other files
+ * pass through untouched.
+ */
+export function locationFilter(): TransformStream<Uint8Array, Uint8Array> {
+  type Out = TransformStreamDefaultController<Uint8Array>;
+  let buf: Uint8Array = new Uint8Array(0);
+  let mode: "start" | "jpeg" | "png" | "pass" = "start";
+  let copy = 0; // PNG bytes to hand on as they are
+  let blank = 0; // PNG bytes to replace with zeros
+  let crc = -1; // CRC of the blanked chunk so far, -1 outside of one
+  const take = (n: number) => { const part = buf.subarray(0, n); buf = buf.subarray(n); return part; };
+
+  /** Handles one piece of `buf`. False: more bytes are needed first. */
+  const step = (c: Out): boolean => {
+    if (mode === "start") {
+      if (buf.length < 8) return false;
+      const type = sniff(buf);
+      mode = type === "image/jpeg" ? "jpeg" : type === "image/png" ? "png" : "pass";
+      if (mode !== "pass") c.enqueue(take(mode === "jpeg" ? 2 : 8));
+      return true;
+    }
+    if (mode === "pass") {
+      if (buf.length) c.enqueue(take(buf.length));
+      return false;
+    }
+    if (mode === "jpeg") {
+      if (buf.length < 4) return false;
+      if (buf[0] !== 0xff || buf[1] === 0xda || buf[1] === 0xd9) { mode = "pass"; return true; }
+      if (buf[1] === 0xff) { c.enqueue(take(1)); return true; }
+      const size = 2 + ((buf[2] << 8) | buf[3]);
+      if (size < 4) { mode = "pass"; return true; }
+      if (buf.length < size) return false;
+      const seg = new Uint8Array(take(size)); // copy, edited in place
+      if (seg[1] === 0xe1) {
+        const id = new TextDecoder().decode(seg.subarray(4, 33));
+        if (id.startsWith("Exif\0")) zeroGps(seg, 10, size);
+        else if (id.startsWith("http://ns.adobe.com/xap/1.0/")) seg.fill(0, 4);
+      }
+      c.enqueue(seg);
+      return true;
+    }
+    if (copy) {
+      if (!buf.length) return false;
+      const part = take(Math.min(copy, buf.length));
+      copy -= part.length;
+      c.enqueue(part);
+      return true;
+    }
+    if (crc >= 0) {
+      if (blank) {
+        if (!buf.length) return false;
+        const zeros = new Uint8Array(take(Math.min(blank, buf.length)).length);
+        blank -= zeros.length;
+        crc = crc32([zeros], crc);
+        c.enqueue(zeros);
+        return true;
+      }
+      if (buf.length < 4) return false;
+      take(4);
+      c.enqueue(be32(crc));
+      crc = -1;
+      return true;
+    }
+    if (buf.length < 8) return false;
+    const len = new DataView(buf.buffer, buf.byteOffset, 4).getUint32(0);
+    const type = String.fromCharCode(...buf.subarray(4, 8));
+    const peek = 8 + (type === "iTXt" ? Math.min(len, 17) : 0);
+    if (buf.length < peek) return false;
+    if (type === "eXIf" || (type === "iTXt" && new TextDecoder().decode(buf.subarray(8, peek)).startsWith("XML:com.adobe.xmp"))) {
+      const renamed = new TextEncoder().encode("drOp");
+      c.enqueue(take(4));
+      take(4);
+      c.enqueue(renamed);
+      blank = len;
+      crc = crc32([renamed]);
+    } else {
+      copy = 8 + len + 4;
+      if (type === "IEND") mode = "pass";
+    }
+    return true;
+  };
+
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, c) {
+      if (buf.length) {
+        const joined = new Uint8Array(buf.length + chunk.length);
+        joined.set(buf); joined.set(chunk, buf.length);
+        buf = joined;
+      } else buf = chunk;
+      while (step(c));
+    },
+    flush(c) { if (buf.length) c.enqueue(buf); },
+  });
 }
 
 // ---------- archives ----------

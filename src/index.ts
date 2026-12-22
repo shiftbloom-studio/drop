@@ -9,7 +9,7 @@ import { phAi, phCapture, phException, phProxy, phScriptTag, sizeBucket, type Po
 import { landingPage, viewPage, notFoundPage, handleAsset, heldPage, checkingPage, deletePage, legalPage, configureUi, requestPage, requestSentPage, requestStatusPage, tokenShownPage } from "./ui.js";
 import { CLAIM_WINDOW, KEEP_REQUESTS, MAX_PENDING, isClaimCode, newApiToken, newClaimCode, readRequestForm, requestState, verifyTurnstile, type RequestRow } from "./requests";
 import { imageEnd, distinctFrames, gifInfo, gifFrames, encodePng, isAnimatedStill } from "./frames";
-import { sniff, blockReason, effectiveType, INLINE_TYPES, stripJpegLocation, stripPngLocation, inspectZip } from "./safety";
+import { sniff, blockReason, effectiveType, INLINE_TYPES, stripJpegLocation, stripPngLocation, locationFilter, inspectZip } from "./safety";
 import { brandFrom, type BrandEnv } from "./brand";
 import { callsFor, cachedVerdict, dailyBudget, framesWithin, neuronsUsed, pruneAiTables, storeVerdict, takeCall, verdictCovers, withinBudget } from "./aibudget";
 import { CHECKING, NOT_CHECKED, limitKey, PUBLIC_ACTION, PUBLIC_ID_LENGTH, PUBLIC_OWNER, PUBLIC_PREFIX, publicEnabled, publicExpiry, publicLimits, publicTypeAllowed, publicNameMatches, PUBLIC_TYPES, PUBLIC_GIF_MAX_FRAMES, PUBLIC_GIF_MAX_PIXELS, PUBLIC_GIF_MAX_WORK, usageKey, utcDay, withinDailyCap, type PublicEnv, type PublicLimits } from "./public";
@@ -164,11 +164,37 @@ async function getItem(env: Env, id: string): Promise<Item | null> {
   return it;
 }
 
+const thumbKeys = (id: string) => [`t/${id}.webp`, `${PUBLIC_PREFIX}t/${id}.webp`];
+
 async function deleteItem(env: Env, it: Item) {
-  const keys = [it.r2_key, it.thumb_key].filter(Boolean) as string[];
-  if (keys.length) await env.FILES.delete(keys);
-  await env.LINKS.delete(`i:${it.id}`);
+  // a scan may be writing the thumbnail right now, so its key is deleted even when the row doesn't name it yet
+  await env.FILES.delete([...(it.r2_key ? [it.r2_key] : []), ...(it.kind === "file" ? thumbKeys(it.id) : [])]);
+  // the row goes before the KV copy: a scan that still finds the row has then written KV before this delete
   await env.DB.prepare("DELETE FROM items WHERE id = ?").bind(it.id).run();
+  try {
+    await env.LINKS.delete(`i:${it.id}`);
+  } catch (e) {
+    // KV takes one write per second and key; the job finds no row and clears the copy, with retries
+    console.warn("cache delete failed", it.id, String(e));
+    await env.JOBS.send({ type: "scan", id: it.id }, { delaySeconds: 5 });
+  }
+}
+
+/** Removes what a background job may have written for an item that was deleted in the meantime. */
+async function forgetItem(env: Env, id: string) {
+  await env.FILES.delete(thumbKeys(id));
+  await env.LINKS.delete(`i:${id}`);
+}
+
+/** Caches the result of a background job, unless the item was deleted while the job ran. */
+async function cacheScanned(env: Env, it: Item) {
+  const stored = () => env.DB.prepare("SELECT 1 FROM items WHERE id = ?").bind(it.id).first();
+  if (await stored()) {
+    await cacheItem(env, it);
+    if (await stored()) return true;
+  }
+  await forgetItem(env, it.id);
+  return false;
 }
 
 function baseItem(id: string, kind: Kind, expires_at: number | null): Item {
@@ -288,7 +314,7 @@ async function handleUpload(req: Request, env: Env, ctx: ExecutionContext, p: Pr
       },
     });
     it = Object.assign(baseItem(id, "file", expires_at), { r2_key: `f/${id}/${name}`, name, mime: "application/octet-stream", size: len });
-    await env.FILES.put(it.r2_key!, req.body.pipeThrough(tap).pipeThrough(new FixedLengthStream(len)), { customMetadata: { id } });
+    await env.FILES.put(it.r2_key!, req.body.pipeThrough(tap).pipeThrough(locationFilter()).pipeThrough(new FixedLengthStream(len)), { customMetadata: { id } });
     const first = head.subarray(0, got);
     const sniffed = sniff(first);
     const reason = blockReason(name, sniffed);
@@ -568,7 +594,8 @@ const SENSITIVE_QUESTION = "Does this image contain nudity, sexual content or gr
 
 async function analyze(env: Env, id: string, fresh = false) {
   const it = await env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(id).first<Item>();
-  if (!it || !it.r2_key) return;
+  if (!it) return forgetItem(env, id);
+  if (!it.r2_key) return;
   const obj = await env.FILES.get(it.r2_key);
   if (!obj) return;
 
@@ -673,14 +700,15 @@ async function analyze(env: Env, id: string, fresh = false) {
     if (it.blocked) console.warn("file on hold", id, it.blocked);
     await phCapture(env, null, "item_held", { reason: it.blocked === NOT_CHECKED ? "not_checked" : "sensitive", type_group: typeGroup(it.mime) });
   }
-  await cacheItem(env, it);
+  await cacheScanned(env, it);
 }
 
 /** Background safety pass for every upload: content hash, archive contents, optional malware hash lookup.
  * Runs as a Queue consumer (on Node.js: the in-process queue), never in the uploader's browser. Images go on to `analyze`. */
 async function scanFile(env: Env, id: string, fresh = false) {
   const it = await env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(id).first<Item>();
-  if (!it || !it.r2_key || it.kind !== "file") return;
+  if (!it) return forgetItem(env, id);
+  if (!it.r2_key || it.kind !== "file") return;
   const obj = await env.FILES.get(it.r2_key);
   if (!obj) return;
   const ds = new crypto.DigestStream("SHA-256");
@@ -718,7 +746,7 @@ async function scanFile(env: Env, id: string, fresh = false) {
   if (!blocked && pending && env.AI && IMAGE_TYPES.test(it.mime || "")) blocked = CHECKING;
   await env.DB.prepare("UPDATE items SET sha256 = ?, blocked = ? WHERE id = ?").bind(sha256, blocked, id).run();
   Object.assign(it, { sha256, blocked });
-  await cacheItem(env, it);
+  if (!(await cacheScanned(env, it))) return;
   if (blocked === CHECKING) await analyze(env, id, fresh);
   else if (blocked) console.warn("file on hold", id, blocked.split(":")[0]);
   else if (IMAGE_TYPES.test(it.mime || "")) await analyze(env, id, fresh);

@@ -9,6 +9,8 @@ All notable changes to this project are listed here.
 
 ### Fixed
 - Parallel image checks can no longer run past the daily limit together, and no check runs when the count can't be read.
+- Raw uploads (`PUT /api/upload`) go through the same metadata step as form uploads.
+- Background jobs tidy up after items that were deleted while the job was running.
 
 ## 1.1.0 - 2026-12-17
 
