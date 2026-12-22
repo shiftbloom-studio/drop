@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodePng, gifFrames, gifInfo, imageEnd, isAnimatedStill } from "../src/frames";
+import { distinctFrames, encodePng, gifFrames, gifInfo, imageEnd, isAnimatedStill } from "../src/frames";
 import { PUBLIC_GIF_MAX_PIXELS, publicNameMatches, publicTypeAllowed } from "../src/public";
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -13,6 +13,19 @@ const WEBP = b64("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoIAAgAAUAmJaQAA3AA/v0gUAA=")
 const BMP = b64("Qk32AAAAAAAAADYAAAAoAAAACAAAAAgAAAABABgAAAAAAMAAAADEDgAAxA4AAAAAAAAAAAAAAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIBAwIB");
 const PNG = b64("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGNkZGJmwAaYsIoOWgkAC6oAFkhUOOcAAAAASUVORK5CYII=");
 const AVIF = b64("AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAIwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAACAAAAAgAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAK21kYXQSAAoIGAi/aICGg0IyFRTHh4ZlAgggnlAAAABIWtlc1jAVQw==");
+
+const all = async <T>(g: AsyncIterable<T>) => { const o: T[] = []; for await (const x of g) o.push(x); return o; };
+/** A black and white 4x1 GIF. Every pixel follows a clear code, so all codes stay 3 bits wide. */
+const gif4x1 = (frames: number[][]) => cat(
+  b64("R0lGODlhBAABAIAAAAAAAP///w=="),
+  ...frames.map((px) => {
+    let bits = 0n, n = 0n;
+    for (const c of [...px.flatMap((v) => [4, v]), 5]) { bits |= BigInt(c) << n; n += 3n; }
+    const data = Array.from({ length: Math.ceil(Number(n) / 8) }, (_, i) => Number((bits >> BigInt(i * 8)) & 255n));
+    return new Uint8Array([0x2c, 0, 0, 0, 0, 4, 0, 1, 0, 0, 2, data.length, ...data, 0]);
+  }),
+  new Uint8Array([0x3b]),
+);
 
 const FILES: [string, Uint8Array][] = [
   ["image/gif", GIF], ["image/jpeg", JPEG], ["image/jpeg", PJPEG], ["image/webp", WEBP], ["image/bmp", BMP], ["image/png", PNG], ["image/avif", AVIF],
@@ -35,8 +48,8 @@ describe("gif", () => {
   it("counts frames without decoding", () => {
     expect(gifInfo(GIF)).toMatchObject({ width: 40, height: 30, frames: 4, end: GIF.length });
   });
-  it("decodes every frame as shown", () => {
-    const frames = [...gifFrames(GIF)];
+  it("decodes every frame as shown", async () => {
+    const frames = await all(gifFrames(GIF));
     expect(frames).toHaveLength(4);
     const px = (i: number, x: number, y: number) => [...frames[i].rgb.subarray((y * 40 + x) * 3, (y * 40 + x) * 3 + 3)];
     expect(px(0, 0, 0)).toEqual([255, 0, 0]);
@@ -45,9 +58,17 @@ describe("gif", () => {
     expect(px(1, 7, 8)).toEqual([255, 255, 255]);
     expect(px(3, 39, 29)).toEqual([10, 200, 30]);
   });
-  it("scales large frames down", () => {
-    const [f] = gifFrames(GIF, 20);
+  it("scales large frames down", async () => {
+    const [f] = await all(gifFrames(GIF, 20));
     expect([f.width, f.height]).toEqual([20, 15]);
+  });
+  it("skips only frames that repeat pixel for pixel", async () => {
+    const A = [0, 0, 0, 0], B = [0, 0, 0, 1]; // one pixel apart, and equal once scaled to two pixels
+    const g = gif4x1([A, A, B, A, B, B]);
+    expect(gifInfo(g)!.frames).toBe(6);
+    expect(await distinctFrames(g, 100)).toBe(2);
+    expect(await all(gifFrames(g, 2))).toHaveLength(2);
+    expect(await distinctFrames(gif4x1([A, B, [0, 0, 1, 0], [1, 0, 0, 0]]), 2)).toBe(3); // stops past the limit
   });
 });
 
@@ -59,10 +80,15 @@ describe("abuse", () => {
     expect(g).toMatchObject({ width: 4096, height: 4096, frames: 2, work: 2 * 4096 * 4096 });
     expect(g.width * g.height).toBeGreaterThan(PUBLIC_GIF_MAX_PIXELS);
   });
-  it("refuses frames that don't fit the canvas", () => {
+  it("refuses frames that don't fit the canvas", async () => {
     expect(gifInfo(OUTSIDE)).toBeNull();
     expect(imageEnd("image/gif", OUTSIDE)).toBeNull();
-    expect(() => [...gifFrames(OUTSIDE)]).toThrow();
+    await expect(all(gifFrames(OUTSIDE))).rejects.toThrow();
+  });
+  it("refuses LZW codes that point at themselves instead of following them forever", async () => {
+    // codes 4 (clear), 6, 0, 6 with 3 bits each: 6 is not defined yet when it is first used
+    const loop = cat(b64("R0lGODlhBAABAIAAAAAAAP///w=="), new Uint8Array([0x2c, 0, 0, 0, 0, 4, 0, 1, 0, 0, 2, 2, 0x34, 0x0c, 0, 0x3b]));
+    await expect(all(gifFrames(loop))).rejects.toThrow("broken data");
   });
   it("spots animated WebP and APNG, and leaves stills alone", () => {
     expect(isAnimatedStill("image/webp", b64("UklGRsoAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAcAAAcAADIAAAJWUDggMgAAADABAJ0BKggACAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkwAAAAAAAAAAAAHAAAHAAAyAAAAVlA4IDQAAAA0AQCdASoIAAgAAAAmJaAAA3AA/ukiH//3nz//ufP/+58/6M///yn7//I4//8jj/5QIAAA"))).toBe(true);

@@ -150,7 +150,8 @@ export function gifInfo(b: Uint8Array): GifInfo | null {
   return null;
 }
 
-/** Decodes the LZW data of one GIF frame into palette indices. */
+/** Decodes the LZW data of one GIF frame into palette indices. Throws on a code no encoder writes: such a code can
+ * point at itself, and following it would never end. */
 function lzw(min: number, data: Uint8Array, count: number): Uint8Array {
   const out = new Uint8Array(count);
   const clear = 1 << min, eoi = clear + 1;
@@ -169,6 +170,7 @@ function lzw(min: number, data: Uint8Array, count: number): Uint8Array {
     bits -= size;
     if (code === clear) { size = min + 1; mask = (1 << size) - 1; next = eoi + 1; old = -1; continue; }
     if (code === eoi) break;
+    if (code > (old === -1 ? clear - 1 : next)) throw new Error("GIF frame with broken data");
     if (old === -1) { out[o++] = suffix[code]; old = first = code; continue; }
     const inCode = code;
     let sp = 0;
@@ -184,10 +186,11 @@ function lzw(min: number, data: Uint8Array, count: number): Uint8Array {
 }
 
 /**
- * Every frame of a GIF as it is shown (composited, transparency over white), scaled down to at most
- * `max` pixels on the long side. Frames that look exactly like the one before are skipped.
+ * The canvas (RGBA, full size) after every frame of a GIF that shows something new. A frame is skipped only
+ * when its canvas is byte for byte one that came before, compared by SHA-256. The yielded canvas is reused
+ * for the next frame, so read it before going on.
  */
-export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number; height: number; rgb: Uint8Array }> {
+async function* distinctCanvases(b: Uint8Array): AsyncGenerator<{ W: number; H: number; canvas: Uint8Array }> {
   const W = u16le(b, 6), H = u16le(b, 8);
   if (!W || !H) return;
   let p = 13;
@@ -195,17 +198,15 @@ export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number;
   if (b[10] & 0x80) { const n = 3 * (1 << ((b[10] & 7) + 1)); gct = b.subarray(p, p + n); p += n; }
   const canvas = new Uint8Array(W * H * 4); // RGBA, starts transparent
   let trans = -1, disposal = 0;
-  const scale = Math.min(1, max / Math.max(W, H));
-  const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
-  let lastKey = "";
+  const seen = new Set<string>();
   const sub = () => {
-    const parts: Uint8Array[] = [];
-    while (p < b.length && b[p] !== 0) { parts.push(b.subarray(p + 1, p + 1 + b[p])); p += b[p] + 1; }
-    p++;
-    const len = parts.reduce((n, x) => n + x.length, 0);
+    // measured first and copied byte by byte: a file can consist of millions of one byte blocks
+    let len = 0;
+    for (let q = p; q < b.length && b[q] !== 0; q += b[q] + 1) len += Math.min(b[q], b.length - q - 1);
     const all = new Uint8Array(len);
-    let o = 0;
-    for (const x of parts) { all.set(x, o); o += x.length; }
+    for (let o = 0; p < b.length && b[p] !== 0; p += b[p] + 1)
+      for (let i = p + 1, end = Math.min(b.length, i + b[p]); i < end; i++) all[o++] = b[i];
+    p++;
     return all;
   };
   while (p < b.length) {
@@ -244,7 +245,31 @@ export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number;
         canvas[q] = ct[c * 3]; canvas[q + 1] = ct[c * 3 + 1]; canvas[q + 2] = ct[c * 3 + 2]; canvas[q + 3] = 255;
       }
     }
-    // the frame as shown, flattened on white and scaled (nearest neighbour is enough for the check)
+    const key = new Uint8Array(await crypto.subtle.digest("SHA-256", canvas)).join();
+    if (!seen.has(key)) { seen.add(key); yield { W, H, canvas }; }
+    if (disposal === 2) {
+      for (let y = fy; y < Math.min(H, fy + fh); y++) canvas.fill(0, (y * W + fx) * 4, (y * W + Math.min(W, fx + fw)) * 4);
+    } else if (before) before.forEach((row, r) => canvas.set(row, ((fy + r) * W + fx) * 4));
+    trans = -1; disposal = 0;
+  }
+}
+
+/** How many frames of a GIF gifFrames gives. Stops counting once there are more than `max`. */
+export async function distinctFrames(b: Uint8Array, max: number): Promise<number> {
+  let n = 0;
+  for await (const _ of distinctCanvases(b)) if (++n > max) break;
+  return n;
+}
+
+/**
+ * Every distinct frame of a GIF as it is shown (composited, transparency over white), scaled down to at most
+ * `max` pixels on the long side.
+ */
+export async function* gifFrames(b: Uint8Array, max = 512): AsyncGenerator<{ width: number; height: number; rgb: Uint8Array }> {
+  for await (const { W, H, canvas } of distinctCanvases(b)) {
+    const scale = Math.min(1, max / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
+    // flattened on white and scaled (nearest neighbour is enough for the check)
     const rgb = new Uint8Array(w * h * 3);
     for (let y = 0; y < h; y++) {
       const sy = Math.min(H - 1, Math.floor(y / scale));
@@ -255,12 +280,7 @@ export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number;
         rgb[o] = canvas[q] * a + 255 * (1 - a); rgb[o + 1] = canvas[q + 1] * a + 255 * (1 - a); rgb[o + 2] = canvas[q + 2] * a + 255 * (1 - a);
       }
     }
-    const key = quickHash(rgb);
-    if (key !== lastKey) { lastKey = key; yield { width: w, height: h, rgb }; }
-    if (disposal === 2) {
-      for (let y = fy; y < Math.min(H, fy + fh); y++) canvas.fill(0, (y * W + fx) * 4, (y * W + Math.min(W, fx + fw)) * 4);
-    } else if (before) before.forEach((row, r) => canvas.set(row, ((fy + r) * W + fx) * 4));
-    trans = -1; disposal = 0;
+    yield { width: w, height: h, rgb };
   }
 }
 
@@ -271,12 +291,6 @@ function rowOrder(h: number, interlaced: boolean): number[] {
   return rows;
 }
 
-function quickHash(b: Uint8Array): string {
-  let h1 = 0x811c9dc5, h2 = 0x1b873593;
-  for (let i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619); h2 = Math.imul(h2 + b[i], 2654435761) ^ (h2 >>> 13); }
-  return `${b.length}:${h1 >>> 0}:${h2 >>> 0}`;
-}
-
 // ---------- PNG encoding ----------
 
 const CRC = (() => {
@@ -284,12 +298,13 @@ const CRC = (() => {
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
   return t;
 })();
-function crc32(parts: Uint8Array[]) {
-  let c = 0xffffffff;
+/** `seed` is the CRC of the bytes before `parts`, for data that arrives in pieces. */
+export function crc32(parts: Uint8Array[], seed = 0) {
+  let c = seed ^ 0xffffffff;
   for (const b of parts) for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
-const be32 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+export const be32 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
 function chunk(type: string, data: Uint8Array): Uint8Array[] {
   const t = new TextEncoder().encode(type);
   return [be32(data.length), t, data, be32(crc32([t, data]))];

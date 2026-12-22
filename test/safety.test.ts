@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blockReason, effectiveType, inspectZip, sniff, stripJpegLocation, stripPngLocation } from "../src/safety";
+import { crc32, encodePng } from "../src/frames";
+import { blockReason, effectiveType, inspectZip, sniff, locationFilter, stripJpegLocation, stripPngLocation } from "../src/safety";
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const bytes = (...x: (number | string)[]) => Uint8Array.from(x.flatMap((v) => (typeof v === "string" ? [...v].map((c) => c.charCodeAt(0)) : [v])));
@@ -77,6 +78,55 @@ describe("location data", () => {
   it("leaves files without location data alone", () => {
     const plain = bytes(0xff, 0xd8, 0xff, 0xda, 0, 2, 0xff, 0xd9);
     expect(stripJpegLocation(plain).changed).toBe(false);
+  });
+});
+
+describe("streamed uploads", () => {
+  const run = async (src: Uint8Array, size: number) => {
+    const parts = Array.from({ length: Math.ceil(src.length / size) }, (_, i) => src.slice(i * size, (i + 1) * size));
+    return new Uint8Array(await new Response(new ReadableStream<Uint8Array>({ start(c) { for (const x of parts) c.enqueue(x); c.close(); } }).pipeThrough(locationFilter())).arrayBuffer());
+  };
+  const latin = (b: Uint8Array) => new TextDecoder("latin1").decode(b);
+
+  it("blanks GPS and XMP in a JPEG, whatever the chunk size", async () => {
+    const src = b64(JPEG);
+    for (const size of [1, 7, 64, src.length]) {
+      const out = await run(src, size);
+      expect(out.length).toBe(src.length);
+      expect(latin(out)).toContain("Exif");
+      expect(latin(out)).not.toMatch(/ns\.adobe\.com|GPS/);
+      // the EXIF segment ends up exactly as the buffered version leaves it
+      expect(out.subarray(0, 92)).toEqual(stripJpegLocation(src).bytes.subarray(0, 92));
+      expect(out.subarray(-6)).toEqual(src.subarray(-6));
+    }
+  });
+  it("blanks eXIf and XMP in a PNG, also after the image data, and keeps every CRC valid", async () => {
+    const chunk = (type: string, data: Uint8Array) => {
+      const body = bytes(type, ...data), out = new Uint8Array(body.length + 8), dv = new DataView(out.buffer);
+      dv.setUint32(0, data.length); out.set(body, 4); dv.setUint32(4 + body.length, crc32([body]));
+      return out;
+    };
+    const png = await encodePng(3, 2, new Uint8Array(18).fill(120));
+    const text = chunk("tEXt", bytes("Title", 0, "kept"));
+    const src = new Uint8Array([...png.subarray(0, -12), ...chunk("eXIf", bytes("MM secret-place")), ...chunk("iTXt", bytes("XML:com.adobe.xmp", 0, "secret-place")), ...text, ...png.subarray(-12)]);
+    for (const size of [1, 5, 50, src.length]) {
+      const out = await run(src, size);
+      expect(out.length).toBe(src.length);
+      expect(latin(out)).not.toMatch(/secret|eXIf|adobe/);
+      expect(latin(out)).toContain("kept");
+      const dv = new DataView(out.buffer);
+      let last = "";
+      for (let p = 8; p < out.length;) {
+        const len = dv.getUint32(p);
+        expect(dv.getUint32(p + 8 + len)).toBe(crc32([out.subarray(p + 4, p + 8 + len)]));
+        last = latin(out.subarray(p + 4, p + 8));
+        p += 12 + len;
+      }
+      expect(last).toBe("IEND");
+    }
+  });
+  it("hands on everything else byte for byte", async () => {
+    for (const src of [bytes("hi"), bytes("plain text, longer than eight bytes"), b64(ZIP_SRC), b64(JPEG).subarray(0, 40)]) expect(await run(src, 3)).toEqual(new Uint8Array(src));
   });
 });
 

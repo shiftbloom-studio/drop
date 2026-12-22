@@ -161,6 +161,38 @@ describe("drop on Node.js", () => {
     expect(big.status).toBe(413);
   });
 
+  it("removes GPS data from raw PUT uploads", async () => {
+    const jpeg = Buffer.from("/9j/4QBYRXhpZgAASUkqAAgAAAABACWIBAABAAAAGgAAAAAAAAACAAEAAgACAAAATgAAAAIABQADAAAAOAAAAAAAAAA1AAAAAQAAACEAAAABAAAA0gQAAGQAAAD/4QA5aHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8eDp4bXBtZXRhPkdQUzwveDp4bXBtZXRhPv/aAAIAAf/Z", "base64");
+    const r = await fetch(`${drop.url}/api/upload?filename=photo.jpg`, { method: "PUT", headers: auth(), body: new Uint8Array(jpeg) });
+    expect(r.status).toBe(201);
+    const stored = Buffer.from(await (await fetch(((await r.json()) as { raw: string }).raw)).arrayBuffer());
+    expect(stored.length).toBe(jpeg.length);
+    expect(stored.includes("GPS")).toBe(false);
+    expect(stored.includes(Buffer.from([53, 0, 0, 0, 1, 0, 0, 0]))).toBe(false); // latitude, 53/1 degrees
+  });
+
+  it("leaves nothing behind when an image is deleted while it is being analysed", async () => {
+    let remove = async () => {};
+    const image = { input: () => ({ transform: () => ({ output: async () => ({ response: () => new Response("thumb") }) }) }), info: async () => { await remove(); return { width: 1, height: 1 }; } };
+    const env = drop.env as unknown as { IMAGES?: unknown; FILES: FsBucket; LINKS: MemoryKV };
+    env.IMAGES = image;
+    try {
+      const png = new Uint8Array(64); png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      let status = 0;
+      // the job starts after the response is sent, so the deletion waits for the id
+      let known: (id: string) => void;
+      const id = new Promise<string>((r) => { known = r; });
+      remove = async () => { status = (await fetch(`${drop.url}/api/items/${await id}`, { method: "DELETE", headers: auth() })).status; };
+      const j = await (await upload(png, "cat.png")).json() as { id: string; url: string };
+      known!(j.id);
+      await drop.queue.idle();
+      expect(status).toBe(200);
+      expect(await env.FILES.get(`t/${j.id}.webp`)).toBeNull();
+      expect(await env.LINKS.get(`i:${j.id}`, { type: "json" })).toBeNull();
+      expect((await fetch(j.url)).status).toBe(404);
+    } finally { delete env.IMAGES; }
+  });
+
   it("creates pastes and short links", async () => {
     const p = await fetch(`${drop.url}/api/paste?lang=txt`, { method: "POST", headers: { ...auth(), "content-type": "text/plain" }, body: "some text" });
     expect(p.status).toBe(201);
@@ -171,6 +203,17 @@ describe("drop on Node.js", () => {
     const go = await fetch(sj.url, { redirect: "manual" });
     expect(go.status).toBe(302);
     expect(go.headers.get("location")).toBe("https://example.com/x");
+    // a link has no stored file, so deleting it must not send storage an empty list
+    const files = drop.env.FILES as unknown as FsBucket;
+    const asked: unknown[] = [];
+    const original = files.delete;
+    files.delete = async (keys) => { asked.push(keys); return original.call(files, keys); };
+    try {
+      const id = new URL(sj.url).pathname.slice(1);
+      expect((await fetch(`${drop.url}/api/items/${id}`, { method: "DELETE", headers: auth() })).status).toBe(200);
+      expect((await fetch(sj.url, { redirect: "manual" })).status).toBe(404);
+    } finally { files.delete = original; }
+    expect(asked).toEqual([]);
   });
 
   it("keeps each named token's history private and lets only the master token release files", async () => {
