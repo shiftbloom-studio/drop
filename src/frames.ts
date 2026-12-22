@@ -150,7 +150,8 @@ export function gifInfo(b: Uint8Array): GifInfo | null {
   return null;
 }
 
-/** Decodes the LZW data of one GIF frame into palette indices. */
+/** Decodes the LZW data of one GIF frame into palette indices. Throws on a code no encoder writes: such a code can
+ * point at itself, and following it would never end. */
 function lzw(min: number, data: Uint8Array, count: number): Uint8Array {
   const out = new Uint8Array(count);
   const clear = 1 << min, eoi = clear + 1;
@@ -169,6 +170,7 @@ function lzw(min: number, data: Uint8Array, count: number): Uint8Array {
     bits -= size;
     if (code === clear) { size = min + 1; mask = (1 << size) - 1; next = eoi + 1; old = -1; continue; }
     if (code === eoi) break;
+    if (code > (old === -1 ? clear - 1 : next)) throw new Error("GIF frame with broken data");
     if (old === -1) { out[o++] = suffix[code]; old = first = code; continue; }
     const inCode = code;
     let sp = 0;
@@ -198,13 +200,13 @@ async function* distinctCanvases(b: Uint8Array): AsyncGenerator<{ W: number; H: 
   let trans = -1, disposal = 0;
   const seen = new Set<string>();
   const sub = () => {
-    const parts: Uint8Array[] = [];
-    while (p < b.length && b[p] !== 0) { parts.push(b.subarray(p + 1, p + 1 + b[p])); p += b[p] + 1; }
-    p++;
-    const len = parts.reduce((n, x) => n + x.length, 0);
+    // measured first and copied byte by byte: a file can consist of millions of one byte blocks
+    let len = 0;
+    for (let q = p; q < b.length && b[q] !== 0; q += b[q] + 1) len += Math.min(b[q], b.length - q - 1);
     const all = new Uint8Array(len);
-    let o = 0;
-    for (const x of parts) { all.set(x, o); o += x.length; }
+    for (let o = 0; p < b.length && b[p] !== 0; p += b[p] + 1)
+      for (let i = p + 1, end = Math.min(b.length, i + b[p]); i < end; i++) all[o++] = b[i];
+    p++;
     return all;
   };
   while (p < b.length) {

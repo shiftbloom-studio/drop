@@ -85,6 +85,11 @@ describe("abuse", () => {
     expect(imageEnd("image/gif", OUTSIDE)).toBeNull();
     await expect(all(gifFrames(OUTSIDE))).rejects.toThrow();
   });
+  it("refuses LZW codes that point at themselves instead of following them forever", async () => {
+    // codes 4 (clear), 6, 0, 6 with 3 bits each: 6 is not defined yet when it is first used
+    const loop = cat(b64("R0lGODlhBAABAIAAAAAAAP///w=="), new Uint8Array([0x2c, 0, 0, 0, 0, 4, 0, 1, 0, 0, 2, 2, 0x34, 0x0c, 0, 0x3b]));
+    await expect(all(gifFrames(loop))).rejects.toThrow("broken data");
+  });
   it("spots animated WebP and APNG, and leaves stills alone", () => {
     expect(isAnimatedStill("image/webp", b64("UklGRsoAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAcAAAcAADIAAAJWUDggMgAAADABAJ0BKggACAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkwAAAAAAAAAAAAHAAAHAAAyAAAAVlA4IDQAAAA0AQCdASoIAAgAAAAmJaAAA3AA/ukiH//3nz//ufP/+58/6M///yn7//I4//8jj/5QIAAA"))).toBe(true);
     expect(isAnimatedStill("image/png", b64("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAIAAAACAAAAAAAAAAAAAEAFAAA5PY0GAAAABJJREFUeJxj/M+AHTDhEB+kEgDNQQEP6EHibwAAABpmY1RMAAAAAQAAAAgAAAAIAAAAAAAAAAAAAQAUAAB/hd7MAAAAF2ZkQVQAAAACeJxjZPjPgBUwYRcerBIAzEIBD4VMhLYAAAAASUVORK5CYII="))).toBe(true);
