@@ -18,7 +18,7 @@ rate limiting, Cron Trigger. Node >=26 (`engines`, `.node-version`) as build too
 - `src/index.ts` Worker entry: routes, uploads, `queue()` consumer, `scheduled()` cleanup
 - `src/ui.ts`, `src/html.ts`, `src/assets.ts`, `src/brand.ts`, `src/bloom.ts` pages, styling, brand
 - `src/safety.ts` file sniffing, block rules, metadata stripping; `src/frames.ts` GIF/PNG frame handling
-- `src/requests.ts` token requests (Turnstile); `src/public.ts` public uploads; `src/mandate.ts` stem mandates
+- `src/requests.ts` token requests (Turnstile); `src/public.ts` public uploads; `src/mandate.ts` stem mandates; `src/albums.ts` albums (several files under one link)
 - `src/posthog.ts`, `src/accesslog.ts` optional usage stats and logs; `src/util.ts` helpers
 - `src/node/` Node runtime: `server.ts` (HTTP + `token` CLI), `bindings.ts` local stand-ins for R2/D1/KV/Queue/etc, `app.ts`, `tokens.ts`, `polyfills.ts`
 - `migrations/` numbered D1 SQL migrations (applied on Node start, `wrangler d1 migrations apply` on Cloudflare)

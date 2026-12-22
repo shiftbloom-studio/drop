@@ -201,6 +201,7 @@ td.undo{color:var(--ink60);padding:18px 8px}
 .more{display:flex;justify-content:center;margin-top:18px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .res a.dl{flex:0 0 auto;font:13px/1.3 var(--sans);color:var(--ink60);white-space:nowrap}
+.bag{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}.bag p{margin:0;font-size:14px}
 .gate+.tool{margin-top:20px}
 #ts:empty{display:none}
 @media (max-width:760px){.hero{grid-template-columns:1fr;align-items:start}.art{display:none}td.m,th.m{display:none}.mm{display:block}}
@@ -237,7 +238,7 @@ ${topbar(`<div class="who"><span class="member">token saved</span><span class="m
   <div role="tabpanel" id="p-up" aria-labelledby="t-up"><div id="drop" role="button" tabindex="0" aria-label="Drop files here, or press Enter to pick them${pub ? "" : `, up to ${lim.maxMb} MB`}"><strong>Drop files here</strong><span class="sub"><span class="desk">or press ctrl+v</span><span class="touch">or tap to pick</span> · up to ${pub ? `<span class="anon">${pub.maxMb} mb</span><span class="member">${lim.maxMb} mb</span>` : `${lim.maxMb} mb`}</span><input type="file" id="file" multiple hidden></div></div>
   <form role="tabpanel" id="p-paste" aria-labelledby="t-paste" hidden><label class="sr" for="ptext">Text or code</label><textarea id="ptext" placeholder="Paste text or code" spellcheck="false"></textarea><div class="row" style="margin-top:10px"><label class="sr" for="plang">Language for highlighting</label><input id="plang" placeholder="language, e.g. ts or json" style="width:240px;font-family:var(--mono);font-size:13px"><button class="btn" type="submit">Save as paste</button></div></form>
   <form role="tabpanel" id="p-link" aria-labelledby="t-link" hidden><div class="row"><label class="sr" for="lurl">Long URL</label><input class="grow" id="lurl" placeholder="https://" inputmode="url" style="font-family:var(--mono);font-size:14px"><button class="btn" type="submit">Shorten</button></div></form>
-  ${UI.legal ? `<p class="hint">By uploading you accept the <a href="/terms">terms of use</a> and the <a href="/content-policy">content policy</a>. No sexual content, nothing illegal, no malware.</p>` : ""}${pub ? `<div id="ts" class="anon"></div>` : ""}<div id="out" aria-live="polite"></div><p class="sr" id="live" aria-live="assertive"></p>
+  ${UI.legal ? `<p class="hint">By uploading you accept the <a href="/terms">terms of use</a> and the <a href="/content-policy">content policy</a>. No sexual content, nothing illegal, no malware.</p>` : ""}${pub ? `<div id="ts" class="anon"></div>` : ""}<div class="bag" id="bag" hidden><p id="bagt" role="status"></p><button class="btn sm" id="bagb" type="button"></button></div><div id="out" aria-live="polite"></div><p class="sr" id="live" aria-live="assertive"></p>
   <div class="sx member"><span class="label">sharex configs</span><a href="/api/sharex?type=upload" data-sx="upload">uploads</a><a href="/api/sharex?type=paste" data-sx="paste">text</a><a href="/api/sharex?type=shorten" data-sx="shorten">short links</a></div>
 </section>
 
@@ -260,7 +261,7 @@ const BAD='That token doesn’t work. It may be mistyped, expired or revoked.';
 function why(st,b){if(!tok&&PUB&&b&&b.error&&/^(403|413|415|422|429)$/.test(String(st)))return b.error.charAt(0).toUpperCase()+b.error.slice(1)+(/[.!?]$/.test(b.error)?'':'.');if(st===401)return BAD;if(st===422&&b&&b.error)return b.error;if(st===429)return'Too many tries. Wait a minute, then try again.';if(st===413&&/paste/.test((b&&b.error)||''))return'That’s more than 10 MB of text. Upload it as a file instead.';return st?'Something went wrong ('+st+'). Try again in a moment.':'You’re offline. Try again once you’re connected.'}
 
 // token
-function setMode(on){R.classList.toggle('authed',on);if(on){R.classList.remove('want');load()}else if(PUB&&$('#t-link').getAttribute('aria-selected')==='true')sel($('#t-up'))}
+function setMode(on){bag=[];offer();R.classList.toggle('authed',on);if(on){R.classList.remove('want');load()}else if(PUB&&$('#t-link').getAttribute('aria-selected')==='true')sel($('#t-up'))}
 async function check(t){try{return(await fetch('/api/list?limit=1',{headers:{authorization:'Bearer '+t}})).status}catch(e){return 0}}
 $('#have').onclick=()=>{R.classList.add('want');$('#have').setAttribute('aria-expanded','true');$('#tok').focus()};
 $('#tokf').onsubmit=async e=>{e.preventDefault();const v=$('#tok').value.trim(),er=$('#tokerr');if(!v)return;er.textContent='';const st=await check(v);
@@ -289,19 +290,30 @@ async function copy(u,b,auto){try{await navigator.clipboard.writeText(u);b.textC
 function done(d,r){d.className='res';d.replaceChildren();const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.url.replace(/^https?:\\/\\//,'');
 const b=document.createElement('button');b.className='btn sm';b.type='button';b.textContent='Copy';b.onclick=()=>copy(r.url,b);d.append(a);
 // without a token there is no history, so the deletion link is shown right here, once
-if(!tok&&r.delete){const x=document.createElement('a');x.className='dl';x.href=r.delete;x.target='_blank';x.rel='noopener';x.textContent='delete link';d.append(x)}
+if((!tok||r.kind==='album')&&r.delete){const x=document.createElement('a');x.className='dl';x.href=r.delete;x.target='_blank';x.rel='noopener';x.textContent='delete link';d.append(x)}
 d.append(b);copy(r.url,b,true);say(a.textContent);load()}
+
+// files uploaded on this page can go under one link; they are kept in the order they were picked
+const AMAX=20;let bag=[],busy=0,seq=0;
+function offer(t){const n=bag.length,m=Math.min(n,AMAX);$('#bag').hidden=!t&&(n<2||busy>0);$('#bagb').hidden=n<2;$('#bagb').disabled=false;$('#bagb').textContent=n>AMAX?'One link for the last '+m:'One link for all '+m;$('#bagt').textContent=t||(n>AMAX?n+' files uploaded. An album holds '+AMAX+'.':n+' files uploaded. You can share them as one album.')}
+function settle(n,b){busy--;if(b)bag.push({n,id:b.id,token:b.delete.split('/').pop()});bag.sort((x,y)=>x.n-y.n);offer()}
+$('#bagb').onclick=async()=>{const pick=bag.slice(-AMAX),pm=pubMode();$('#bagb').disabled=true;$('#bagt').textContent=pm?'Checking you\u2019re a person …':'Making the album …';let r,b=null;
+try{const h=pm?{'x-turnstile':await check2()}:A();r=await fetch(pm?'/api/public/albums':'/api/albums',{method:'POST',headers:{...h,'content-type':'application/json'},body:JSON.stringify({items:pm?pick.map(x=>({id:x.id,token:x.token})):pick.map(x=>x.id)})});try{b=await r.json()}catch(e){}}catch(e){return offer(why(0))}
+if(r.ok&&b&&b.url){bag=bag.filter(x=>!pick.includes(x));offer();return done(row(''),b)}
+if(b&&b.missing){bag=bag.filter(x=>!b.missing.includes(x.id));return offer(bag.length<2?'Those files are gone. Upload them again to share them as one album.':'Some of those files are gone. You can still share the other '+bag.length+'.')}
+offer(why(r.status,b))};
 
 // uploads with progress and cancel
 const hdr=(x,t)=>{if(t==null){x.setRequestHeader('authorization','Bearer '+tok);x.setRequestHeader('x-expires',$('#exp').value)}else{x.setRequestHeader('x-turnstile',t);x.setRequestHeader('x-expires',$('#pexp').value)}};
 function one(f){const d=row(''),pm=pubMode(),max=pm?PUB.maxMb:LIM.max;if(f.size>max*MiB)return fail(d,f.name+' is '+fs(f.size)+'. The limit'+(pm?' without a token':'')+' is '+max+' MB.');if(!f.size)return fail(d,f.name+' is empty.');
-if(pm){d.textContent='Checking you\u2019re a person …';check2().then(t=>send(d,f,t))}else send(d,f,null)}
-function send(d,f,t){
+const n=seq++;busy++;offer();
+if(pm){d.textContent='Checking you\u2019re a person …';check2().then(t=>send(d,f,t,n))}else send(d,f,null,n)}
+function send(d,f,t,n){
 const x=new XMLHttpRequest(),bar=document.createElement('i'),nm=document.createElement('span'),pc=document.createElement('span'),c=document.createElement('button');
 bar.className='bar';nm.className='nm';nm.textContent='Uploading '+f.name+' …';pc.className='pct';pc.textContent='0 %';c.type='button';c.className='x';c.textContent='Cancel';c.onclick=()=>x.abort();d.append(bar,nm,pc,c);
 x.upload.onprogress=e=>{if(!e.lengthComputable)return;const p=e.loaded/e.total;bar.style.width=(p*100)+'%';pc.textContent=Math.floor(p*100)+' % · '+fs(e.loaded)+' of '+fs(e.total)};
-x.onload=()=>{let b=null;try{b=JSON.parse(x.responseText)}catch(e){}if(x.status>=200&&x.status<300&&b&&b.url)done(d,b);else fail(d,x.status===413&&t==null?f.name+' is '+fs(f.size)+'. The limit is '+LIM.max+' MB.':why(x.status,b))};
-x.onerror=()=>fail(d,why(0));x.onabort=()=>d.remove();
+x.onload=()=>{let b=null;try{b=JSON.parse(x.responseText)}catch(e){}const ok=x.status>=200&&x.status<300&&b&&b.url;settle(n,ok?b:null);if(ok)done(d,b);else fail(d,x.status===413&&t==null?f.name+' is '+fs(f.size)+'. The limit is '+LIM.max+' MB.':why(x.status,b))};
+x.onerror=()=>{settle(n);fail(d,why(0))};x.onabort=()=>{settle(n);d.remove()};
 if(t==null&&f.size>LIM.multi*MiB){x.open('PUT','/api/upload?filename='+encodeURIComponent(f.name));hdr(x);x.setRequestHeader('content-type',f.type||'application/octet-stream');x.send(f)}
 else{x.open('POST',t==null?'/api/upload':'/api/public/upload');hdr(x,t);const fd=new FormData();fd.append('file',f);x.send(fd)}}
 const up=fl=>{for(const f of fl)one(f)};
@@ -323,7 +335,7 @@ $$('[data-sx]').forEach(a=>a.onclick=async e=>{e.preventDefault();let r;try{r=aw
 let off=0;
 function stats(s){let n=0,b=0,l=0;for(const x of s){if(x.kind==='link')l+=x.n;else{n+=x.n;b+=x.bytes}}$('#stats').textContent=n+' '+(n===1?'file':'files')+' · '+fs(b).toLowerCase()}
 const td=(c,t)=>{const e=document.createElement('td');if(c)e.className=c;if(t!=null)e.textContent=t;return e};
-async function del(tr,it){if(!confirm('Delete '+(it.name||it.id)+'? Its link stops working right away.'))return;tr.remove();try{await fetch('/api/items/'+it.id,{method:'DELETE',headers:A()})}catch(e){}refresh()}
+async function del(tr,it){if(!confirm('Delete '+(it.name||it.id)+'? Its link stops working right away.'))return;tr.remove();bag=bag.filter(x=>x.id!==it.id);offer();try{await fetch('/api/items/'+it.id,{method:'DELETE',headers:A()})}catch(e){}refresh()}
 function item(it){const tr=document.createElement('tr'),c0=td('t');if(it.thumbnail){const i=document.createElement('img');i.src=it.thumbnail;i.loading='lazy';i.alt='';c0.append(i)}else{const s=document.createElement('span');s.textContent=it.kind==='paste'?'txt':it.kind==='link'?'url':(it.name||'').split('.').pop().slice(0,4);c0.append(s)}
 const c1=td('n'),a=document.createElement('a');a.href=it.url;a.target='_blank';a.rel='noopener';a.textContent=it.kind==='link'?it.raw:(it.name||it.id);c1.append(a);if(it.nsfw){const g=document.createElement('span');g.className='tag';g.textContent='sensitive';c1.append(g)}if(it.blocked){const g=document.createElement('span');g.className='tag';g.textContent='on hold';g.title=it.blocked;c1.append(g)}
 if(it.alt){const p=document.createElement('div');p.className='alt';p.textContent=it.alt;c1.append(p)}
@@ -406,6 +418,70 @@ ${footer()}
 </div><script>${VIEW_JS}</script></body></html>`;
 }
 
+// ---------- album page ----------
+type AlbumFile = { it: Item; url: string; raw: string | null; thumbnail: string | null };
+
+/** `files` are the ones that may be shown; `hidden` counts those still being checked or on hold. */
+export function albumPage(a: { id: string; url: string }, files: AlbumFile[], hidden: number) {
+  const n = files.length;
+  const noun = files.every((f) => f.thumbnail) ? "picture" : "file";
+  const title = `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const desc = files.map((f) => f.it.name || f.it.id).join(", ").slice(0, 200);
+  const cover = files.find((f) => f.thumbnail && !f.it.nsfw);
+  let og = `<meta property="og:type" content="website"><meta property="og:title" content="${title}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(a.url)}"><meta property="og:site_name" content="${esc(BRAND.operator ? `drop · ${BRAND.operator.name}` : "drop")}">`;
+  if (cover) {
+    const { it, raw } = cover;
+    og += `<meta property="og:image" content="${esc(raw)}">${it.width && it.height ? `<meta property="og:image:width" content="${it.width}"><meta property="og:image:height" content="${it.height}">` : ""}<meta property="og:image:type" content="${esc(it.mime)}"><meta property="og:image:alt" content="${esc(it.alt || it.name || it.id)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(raw)}">`;
+  }
+  const tile = ({ it, url, thumbnail }: AlbumFile) => {
+    const name = it.name || it.id;
+    const inner = !thumbnail
+      ? `<span class="ph">${esc(extOfName(name) || "file")}<small>${fmtSize(it.size)}</small></span>`
+      : it.nsfw
+        ? `<span class="ph">Might be sensitive<small>Open it to decide</small></span>`
+        : `<img src="${esc(thumbnail)}" alt="${esc(it.alt || "")}" loading="lazy"${it.width && it.height ? ` width="${it.width}" height="${it.height}"` : ""}>`;
+    return `<li><a href="${esc(url)}">${inner}<span class="nm">${esc(name)}</span></a></li>`;
+  };
+  // the album goes with its last file, so there is an end date only when every file has one
+  const ends = files.every((f) => f.it.expires_at) ? Math.max(...files.map((f) => f.it.expires_at!)) : null;
+  const report = UI.abuseEmail
+    ? `<a class="label" style="margin-left:auto" href="mailto:${esc(UI.abuseEmail)}?subject=${encodeURIComponent(`Report: drop album ${a.id}`)}&amp;body=${encodeURIComponent(`${a.url}\n\nWhich file is it, and what is wrong with it?\n`)}">Report this album</a>`
+    : "";
+  return `${head(`${title} · drop.`, og)}
+main{padding:clamp(28px,5vw,56px) 0 0}
+.titlebar{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:22px}
+.titlebar h1{font-size:clamp(26px,4vw,40px)}
+.sheet{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:22px 14px}
+.sheet li{flex:1 1 auto;min-width:130px;max-width:100%}
+.sheet:after{content:"";flex:1000 1 0;min-width:0}
+.sheet a{display:block;background:none;color:var(--ink)}
+.sheet img{display:block;height:250px;width:auto;min-width:100%;max-width:100%;object-fit:cover;background:var(--warm);border-radius:6px}
+.sheet a:hover .nm{color:var(--root);text-decoration:underline;text-underline-offset:3px}
+.sheet a:focus-visible{outline-offset:4px}
+.sheet .nm{display:block;width:0;min-width:100%;margin-top:7px;font-size:14px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph{display:grid;place-content:center;justify-items:center;gap:6px;height:250px;min-width:220px;padding:16px;background:var(--warm);border-radius:6px;font:600 20px/1.2 var(--display);text-align:center}
+.ph small{font:400 14px/1.4 var(--sans);color:var(--ink60)}
+.wait{margin:0 0 20px;color:var(--ink60)}
+.meta{display:flex;gap:10px 22px;flex-wrap:wrap;align-items:center;margin-top:26px}
+@media (max-width:560px){.sheet li{flex-basis:100%}.sheet:after{display:none}.sheet img{width:100%;height:auto;max-height:80vh;object-fit:contain}.ph{height:160px}}
+</style></head><body><div class="wrap">
+${topbar(`<a class="btn ghost sm" href="/">New upload</a>`)}
+<main>
+<div class="titlebar"><h1>${title}</h1><button class="btn" id="cplink" type="button" data-u="${esc(a.url)}">Copy link</button></div>
+${hidden ? `<p class="wait">${hidden === 1 ? "One more file isn\u2019t shown. It\u2019s" : `${hidden} more files aren\u2019t shown. They\u2019re`} still being checked or on hold.</p>` : ""}
+<ul class="sheet">${files.map(tile).join("")}</ul>
+<div class="meta">${ends ? `<span class="label red">expires ${fmtTime(ends)}</span>` : ""}${report}</div>
+</main>
+${footer()}
+</div><script>${VIEW_JS}</script></body></html>`;
+}
+
+export function deleteAlbumPage(done: boolean) {
+  return done
+    ? simplePage("Deleted · drop.", "deleted", `Deleted<em>.</em>`, "The album link doesn\u2019t work anymore. The files are still there under their own links.", `<a class="btn" href="/">Back to drop</a>`)
+    : simplePage("Delete? · drop.", "delete", "Delete this album?", "Only the shared link goes away. The files stay under their own links.", `<form method="post"><button class="btn" type="submit">Delete album</button></form>`);
+}
+
 export function notFoundPage() {
   return `${head("Not found · drop.", UI.analytics || "")}
 .nf{min-height:66vh;display:grid;place-items:center;text-align:center}
@@ -471,6 +547,7 @@ export function llmsTxt(origin: string) {
 - PUT ${origin}/api/upload?filename=name.ext - raw body for large files
 - POST ${origin}/api/paste - "content", optional "lang", "expires" (ShareX text uploader)
 - POST ${origin}/api/shorten - "url" (ShareX URL shortener)
+- POST ${origin}/api/albums - JSON {"items": ["<id>", ...]}: 2 to 20 of your own files under one link
 - GET ${origin}/api/sharex?type=upload|paste|shorten - ready-made .sxcu config
 - Responses: JSON with url, raw, thumbnail, delete, expires_at
 
@@ -487,7 +564,7 @@ type LegalKind = "privacy" | "datenschutz" | "imprint" | "impressum" | "terms" |
 const LEGAL_DE = new Set<LegalKind>(["datenschutz", "impressum", "nutzungsbedingungen", "inhaltsrichtlinie"]);
 /** `public`: visitors may upload without a token (12 hour items, Turnstile, per-IP limits). */
 type LegalOpts = { malwareLookup: boolean; abuseEmail: string | null; requests?: boolean; public?: boolean; logs?: string; analytics?: boolean };
-const LEGAL_UPDATED = { en: "Last updated 26 November 2026", de: "Stand: 26. November 2026" };
+const LEGAL_UPDATED = { en: "Last updated 22 December 2026", de: "Stand: 22. Dezember 2026" };
 
 // Set POSTHOG_LOGS to "eu" or "us" when the Worker's logs are exported to PostHog (see README).
 type LogRegion = { en: string; de: string };
@@ -570,7 +647,7 @@ function privacyEn(address: string, mail: string, l: LegalInfo, o: LegalOpts) {
 <p>Fonts and the code highlighter are fetched by our Worker and delivered from drop itself, so your browser doesn't contact Fontshare, jsDelivr or cdnjs.</p>
 <p>The legal basis is our legitimate interest in running drop securely and reliably (Art. 6(1)(f) GDPR). Cloudflare processes the data as our processor under a data processing agreement (Art. 28 GDPR). Cloudflare, Inc. is certified under the EU-U.S. Data Privacy Framework, for which the European Commission has adopted an adequacy decision (Art. 45 GDPR); the agreement also contains the EU standard contractual clauses. More in <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</p>
 ${logRegion(o.logs) ? errorLogsEn(logRegion(o.logs)!) : ""}${o.analytics ? USAGE_EN : ""}<h2>Files, texts and short links</h2>
-<p>${o.public ? "Anyone can upload files and texts to drop without a token, as described below. Short links and larger files need a token." : o.requests ? "Only we and people we\u2019ve given a token can upload to drop." : "Only we upload to drop, with a token that isn\u2019t public."} Anyone who has the link to a file, text or short link can open it. There is no public list or search of what was uploaded, and nobody can see someone else's uploads. For each one we store the content in Cloudflare R2 and these details in Cloudflare D1 and Workers KV: file name, type, size, upload time, expiry time, a deletion code, a checksum (SHA-256) and the number of times it was opened. The view count is a plain number; it doesn't record who opened the link.</p>
+<p>${o.public ? "Anyone can upload files and texts to drop without a token, as described below. Short links and larger files need a token." : o.requests ? "Only we and people we\u2019ve given a token can upload to drop." : "Only we upload to drop, with a token that isn\u2019t public."} Anyone who has the link to a file, text or short link can open it. There is no public list or search of what was uploaded, and nobody can see someone else's uploads. For each one we store the content in Cloudflare R2 and these details in Cloudflare D1 and Workers KV: file name, type, size, upload time, expiry time, a deletion code, a checksum (SHA-256) and the number of times it was opened. The view count is a plain number; it doesn't record who opened the link. If you share several files as one album, we also store in D1 which files belong to it, their order, when it was made, a deletion code and which token made it (without a token: only that there was none). An album's entry is deleted within about an hour of its last file.</p>
 <p>Before a photo is stored, drop removes location data (GPS) from JPEG and PNG files. For images, Cloudflare Workers AI writes a short description, used as alt text, and checks whether the image might be sensitive; Cloudflare's Images service makes a small preview. Both run at Cloudflare as our processor, and the results are stored with the file. So the same image isn\u2019t checked twice, we keep its checksum and the result of the sensitivity check for 30 days, without the file, its name, its description or who uploaded it. Every upload is also checked automatically for programs and harmful content; files that fail the check are held back and can't be opened.${o.malwareLookup ? ` For this check we send the file's checksum, never the file itself, to MalwareBazaar, a database of known malware run by abuse.ch (Bern University of Applied Sciences, Switzerland, a country with an EU adequacy decision).` : ""}</p>
 <p>A file is deleted when its expiry time is reached (checked every hour) or when we delete it, together with its details and preview.${o.public ? " Files and texts uploaded without a token expire after 12 hours at the latest, so they are gone within 13 hours." : ""} If a file shows you or concerns you and you want it removed, email us${o.abuseEmail ? ` or use "Report this file" on its page` : ""}. The legal basis for storing and showing files is our legitimate interest in sharing them by link (Art. 6(1)(f) GDPR).</p>
 ${o.requests ? `<h2>Token requests</h2>
@@ -603,7 +680,7 @@ function privacyDe(address: string, mail: string, l: LegalInfo, o: LegalOpts) {
 <p>Schriften und die Code-Hervorhebung lädt unser Worker selbst und liefert sie von drop aus, dein Browser verbindet sich also nicht mit Fontshare, jsDelivr oder cdnjs.</p>
 <p>Rechtsgrundlage ist unser berechtigtes Interesse an einem sicheren und zuverlässigen Betrieb von drop (Art. 6 Abs. 1 lit. f DSGVO). Cloudflare verarbeitet die Daten als unser Auftragsverarbeiter auf Grundlage eines Auftragsverarbeitungsvertrags (Art. 28 DSGVO). Cloudflare, Inc. ist nach dem EU-U.S. Data Privacy Framework zertifiziert, für das ein Angemessenheitsbeschluss der Europäischen Kommission besteht (Art. 45 DSGVO); der Vertrag enthält zusätzlich die EU-Standardvertragsklauseln. Mehr dazu in der <a href="https://www.cloudflare.com/de-de/privacypolicy/">Datenschutzerklärung von Cloudflare</a>.</p>
 ${logRegion(o.logs) ? errorLogsDe(logRegion(o.logs)!) : ""}${o.analytics ? USAGE_DE : ""}<h2>Dateien, Texte und Kurzlinks</h2>
-<p>${o.public ? "Dateien und Texte kann jeder ohne Token auf drop hochladen, wie unten beschrieben. Für Kurzlinks und größere Dateien braucht es einen Token." : o.requests ? "Hochladen können auf drop nur wir und Personen, denen wir einen Token gegeben haben." : "Hochladen können auf drop nur wir, mit einem Token, der nicht öffentlich ist."} Wer den Link zu einer Datei, einem Text oder einem Kurzlink hat, kann ihn öffnen. Eine öffentliche Liste oder Suche der Uploads gibt es nicht, und niemand sieht die Uploads anderer. Zu jedem Eintrag speichern wir den Inhalt in Cloudflare R2 und diese Angaben in Cloudflare D1 und Workers KV: Dateiname, Typ, Größe, Zeitpunkt des Hochladens, Ablaufzeitpunkt, einen Löschcode, eine Prüfsumme (SHA-256) und wie oft er aufgerufen wurde. Die Aufrufzahl ist eine bloße Zahl; wer den Link geöffnet hat, wird nicht festgehalten.</p>
+<p>${o.public ? "Dateien und Texte kann jeder ohne Token auf drop hochladen, wie unten beschrieben. Für Kurzlinks und größere Dateien braucht es einen Token." : o.requests ? "Hochladen können auf drop nur wir und Personen, denen wir einen Token gegeben haben." : "Hochladen können auf drop nur wir, mit einem Token, der nicht öffentlich ist."} Wer den Link zu einer Datei, einem Text oder einem Kurzlink hat, kann ihn öffnen. Eine öffentliche Liste oder Suche der Uploads gibt es nicht, und niemand sieht die Uploads anderer. Zu jedem Eintrag speichern wir den Inhalt in Cloudflare R2 und diese Angaben in Cloudflare D1 und Workers KV: Dateiname, Typ, Größe, Zeitpunkt des Hochladens, Ablaufzeitpunkt, einen Löschcode, eine Prüfsumme (SHA-256) und wie oft er aufgerufen wurde. Die Aufrufzahl ist eine bloße Zahl; wer den Link geöffnet hat, wird nicht festgehalten. Wenn du mehrere Dateien als ein Album teilst, speichern wir in D1 außerdem, welche Dateien dazugehören, ihre Reihenfolge, den Zeitpunkt, einen Löschcode und mit welchem Token es angelegt wurde (ohne Token: nur, dass es keinen gab). Der Eintrag eines Albums wird etwa eine Stunde nach seiner letzten Datei gelöscht.</p>
 <p>Bevor ein Foto gespeichert wird, entfernt drop Standortdaten (GPS) aus JPEG- und PNG-Dateien. Für Bilder schreibt Cloudflare Workers AI eine kurze Beschreibung, die als Alternativtext dient, und prüft, ob das Bild heikel sein könnte; Cloudflares Images-Dienst erstellt eine kleine Vorschau. Beides läuft bei Cloudflare als unserem Auftragsverarbeiter, die Ergebnisse werden mit der Datei gespeichert. Damit dasselbe Bild nicht zweimal geprüft wird, speichern wir seine Prüfsumme und das Ergebnis der Prüfung auf heikle Inhalte 30 Tage lang, ohne die Datei, ihren Namen, ihre Beschreibung oder wer sie hochgeladen hat. Außerdem wird jede Datei automatisch auf Programme und schädliche Inhalte geprüft; Dateien, die dabei auffallen, werden zurückgehalten und lassen sich nicht öffnen.${o.malwareLookup ? ` Für diese Prüfung senden wir die Prüfsumme der Datei, nie die Datei selbst, an MalwareBazaar, eine Datenbank bekannter Schadsoftware von abuse.ch (Berner Fachhochschule, Schweiz, ein Land mit Angemessenheitsbeschluss der EU).` : ""}</p>
 <p>Eine Datei wird gelöscht, wenn ihr Ablaufzeitpunkt erreicht ist (stündlich geprüft) oder wenn wir sie löschen, zusammen mit ihren Angaben und der Vorschau.${o.public ? " Dateien und Texte, die ohne Token hochgeladen wurden, laufen nach spätestens 12 Stunden ab und sind damit nach spätestens 13 Stunden gelöscht." : ""} Wenn eine Datei dich zeigt oder betrifft und du sie entfernt haben möchtest, schreib uns${o.abuseEmail ? `, etwa über „Report this file“ auf ihrer Seite` : ""}. Rechtsgrundlage für das Speichern und Anzeigen von Dateien ist unser berechtigtes Interesse, sie per Link zu teilen (Art. 6 Abs. 1 lit. f DSGVO).</p>
 ${o.requests ? `<h2>Token-Anfragen</h2>
