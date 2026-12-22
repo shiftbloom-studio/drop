@@ -16,6 +16,7 @@ drop is where shiftbloom studio's screenshots go before they get sent anywhere. 
 - A queue job makes a 480px WebP thumbnail with the Images binding and asks Workers AI for alt text and an NSFW flag.
 - Each upload comes with its own deletion URL, which ShareX picks up on its own.
 - The web UI takes drag and drop or Ctrl+V, shows upload progress, and lists recent items with a short undo window on delete.
+- Names or keys in a screenshot can be covered with solid black boxes on the start page before it's uploaded. That happens in the browser, and the original isn't sent.
 - Fonts and highlight.js are proxied through the Worker, so visitors never talk to third-party CDNs. The homepage may be indexed. Uploads, pastes, raw files and short links send `X-Robots-Tag: noindex`.
 
 Uploading and every `/api/*` route need an API token: the `API_TOKEN` secret or a named token (see [API tokens](#api-tokens)). The operator can also let visitors upload without a token, for at most 12 hours (see [Public uploads](#public-uploads)). Viewing an item is open to anyone who has its link. There is no public listing, and each token's history is visible only to that token.
