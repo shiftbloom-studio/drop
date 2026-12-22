@@ -1,6 +1,7 @@
 import { bloomSvg, faviconSvg } from "./bloom";
 import { brandFrom, type Brand } from "./brand";
 import type { Item } from "./index";
+import { REDACT_CSS, REDACT_DIALOG, REDACT_JS, REDACT_TOGGLE } from "./redact";
 import { trimTrailingSlashes } from "./util";
 
 /* drop - UI following the shiftbloom studio brand book v2.
@@ -202,8 +203,7 @@ td.undo{color:var(--ink60);padding:18px 8px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .res a.dl{flex:0 0 auto;font:13px/1.3 var(--sans);color:var(--ink60);white-space:nowrap}
 .bag{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}.bag p{margin:0;font-size:14px}
-.gate+.tool{margin-top:20px}
-#ts:empty{display:none}
+.gate+.tool{margin-top:20px}${REDACT_CSS}#ts:empty{display:none}
 @media (max-width:760px){.hero{grid-template-columns:1fr;align-items:start}.art{display:none}td.m,th.m{display:none}.mm{display:block}}
 </style></head><body>
 <div class="wrap">
@@ -235,7 +235,7 @@ ${topbar(`<div class="who"><span class="member">token saved</span><span class="m
 <section class="panel tool${pub ? "" : " member"}" aria-label="Upload">
   <div class="opts"><div class="tabs" role="tablist" aria-label="What are you sharing?"><button role="tab" id="t-up" aria-controls="p-up" aria-selected="true" type="button">File</button><button role="tab" id="t-paste" aria-controls="p-paste" aria-selected="false" tabindex="-1" type="button">Text</button><button role="tab" id="t-link" class="member" aria-controls="p-link" aria-selected="false" tabindex="-1" type="button">Link</button></div>
   ${pub ? `<label class="exp anon">delete after <select id="pexp"><option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="12h" selected>12 hours</option></select></label>` : ""}<label class="exp member">delete after <select id="exp"><option value="never">never</option><option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="12h">12 hours</option><option value="1d">1 day</option><option value="7d">7 days</option><option value="30d">30 days</option><option value="90d">90 days</option><option value="1y">1 year</option></select></label></div>
-  <div role="tabpanel" id="p-up" aria-labelledby="t-up"><div id="drop" role="button" tabindex="0" aria-label="Drop files here, or press Enter to pick them${pub ? "" : `, up to ${lim.maxMb} MB`}"><strong>Drop files here</strong><span class="sub"><span class="desk">or press ctrl+v</span><span class="touch">or tap to pick</span> · up to ${pub ? `<span class="anon">${pub.maxMb} mb</span><span class="member">${lim.maxMb} mb</span>` : `${lim.maxMb} mb`}</span><input type="file" id="file" multiple hidden></div></div>
+  <div role="tabpanel" id="p-up" aria-labelledby="t-up"><div id="drop" role="button" tabindex="0" aria-label="Drop files here, or press Enter to pick them${pub ? "" : `, up to ${lim.maxMb} MB`}"><strong>Drop files here</strong><span class="sub"><span class="desk">or press ctrl+v</span><span class="touch">or tap to pick</span> · up to ${pub ? `<span class="anon">${pub.maxMb} mb</span><span class="member">${lim.maxMb} mb</span>` : `${lim.maxMb} mb`}</span><input type="file" id="file" multiple hidden></div>${REDACT_TOGGLE}</div>
   <form role="tabpanel" id="p-paste" aria-labelledby="t-paste" hidden><label class="sr" for="ptext">Text or code</label><textarea id="ptext" placeholder="Paste text or code" spellcheck="false"></textarea><div class="row" style="margin-top:10px"><label class="sr" for="plang">Language for highlighting</label><input id="plang" placeholder="language, e.g. ts or json" style="width:240px;font-family:var(--mono);font-size:13px"><button class="btn" type="submit">Save as paste</button></div></form>
   <form role="tabpanel" id="p-link" aria-labelledby="t-link" hidden><div class="row"><label class="sr" for="lurl">Long URL</label><input class="grow" id="lurl" placeholder="https://" inputmode="url" style="font-family:var(--mono);font-size:14px"><button class="btn" type="submit">Shorten</button></div></form>
   ${UI.legal ? `<p class="hint">By uploading you accept the <a href="/terms">terms of use</a> and the <a href="/content-policy">content policy</a>. No sexual content, nothing illegal, no malware.</p>` : ""}${pub ? `<div id="ts" class="anon"></div>` : ""}<div class="bag" id="bag" hidden><p id="bagt" role="status"></p><button class="btn sm" id="bagb" type="button"></button></div><div id="out" aria-live="polite"></div><p class="sr" id="live" aria-live="assertive"></p>
@@ -248,6 +248,7 @@ ${topbar(`<div class="who"><span class="member">token saved</span><span class="m
 <div class="more"><button class="btn ghost sm" id="more" type="button" hidden>Load more</button></div></section>
 ${footer()}
 </div>
+${REDACT_DIALOG}
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],R=document.documentElement;
 const LIM={multi:${lim.multiMb},max:${lim.maxMb}},MiB=1048576,PAGE=30,PUB=${pub ? JSON.stringify(pub).replace(/</g, "\\u003c") : "null"};
@@ -316,10 +317,10 @@ x.onload=()=>{let b=null;try{b=JSON.parse(x.responseText)}catch(e){}const ok=x.s
 x.onerror=()=>{settle(n);fail(d,why(0))};x.onabort=()=>{settle(n);d.remove()};
 if(t==null&&f.size>LIM.multi*MiB){x.open('PUT','/api/upload?filename='+encodeURIComponent(f.name));hdr(x);x.setRequestHeader('content-type',f.type||'application/octet-stream');x.send(f)}
 else{x.open('POST',t==null?'/api/upload':'/api/public/upload');hdr(x,t);const fd=new FormData();fd.append('file',f);x.send(fd)}}
-const up=fl=>{for(const f of fl)one(f)};
+${REDACT_JS}const up=fl=>{if($('#bo').checked)redact([...fl]);else for(const f of fl)one(f)};
 const dz=$('#drop');dz.onclick=()=>$('#file').click();dz.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#file').click()}};$('#file').onchange=e=>{up(e.target.files);e.target.value=''};
 dz.ondragover=e=>{e.preventDefault();dz.classList.add('over')};dz.ondragleave=()=>dz.classList.remove('over');dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');up(e.dataTransfer.files)};
-addEventListener('paste',e=>{if(!(R.classList.contains('authed')||PUB)||/TEXTAREA|INPUT/.test(e.target.tagName))return;const f=[...e.clipboardData.files];if(f.length)up(f)});
+addEventListener('paste',e=>{if(!(R.classList.contains('authed')||PUB)||(/TEXTAREA|INPUT/.test(e.target.tagName)&&e.target.id!=='bo'))return;const f=[...e.clipboardData.files];if(f.length)up(f)});
 
 // pastes and links
 const URLBAD='That doesn’t look like a link. It needs to start with http:// or https://.';
