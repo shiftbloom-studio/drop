@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { SqliteD1 } from "../src/node/bindings";
-import { cachedVerdict, callsFor, dailyBudget, DEFAULT_DAILY_NEURONS, NEURONS_PER_CALL, neuronsUsed, spendNeurons, storeVerdict, verdictCovers, withinBudget } from "../src/aibudget";
+import { cachedVerdict, callsFor, dailyBudget, DEFAULT_DAILY_NEURONS, framesWithin, NEURONS_PER_CALL, neuronsUsed, storeVerdict, takeCall, verdictCovers, withinBudget } from "../src/aibudget";
 
 describe("AI budget", () => {
   it("reads the budget, 0 meaning no cap", () => {
@@ -17,15 +17,22 @@ describe("AI budget", () => {
     expect(withinBudget(0, callsFor(), budget)).toBe(true);
     expect(withinBudget(budget - NEURONS_PER_CALL, callsFor(), budget)).toBe(false);
     expect(withinBudget(0, callsFor(120), budget)).toBe(false);
+    expect(withinBudget(0, callsFor(framesWithin(budget)), budget)).toBe(true);
+    expect(withinBudget(0, callsFor(framesWithin(budget) + 1), budget)).toBe(false);
   });
 
   it("counts calls and reuses only verdicts that cover the check", async () => {
     const db = new SqliteD1(":memory:");
     db.migrate(join(__dirname, "..", "migrations"));
     const d1 = db as unknown as D1Database;
-    await spendNeurons(d1, 2, 1);
-    await spendNeurons(d1, 1, 1);
+    // ten checks at once, room for three calls
+    const budget = 3 * NEURONS_PER_CALL + 1;
+    const taken = await Promise.all(Array.from({ length: 10 }, () => takeCall(d1, budget, 1)));
+    expect(taken.filter(Boolean)).toHaveLength(3);
     expect(await neuronsUsed(d1, 1)).toBe(3 * NEURONS_PER_CALL);
+    expect(await takeCall(d1, NEURONS_PER_CALL - 1, 2)).toBe(false);
+    expect(await takeCall(d1, budget, 2)).toBe(true);
+    expect(await takeCall(d1, 0, 1)).toBe(true);
 
     await storeVerdict(d1, "aa", { nsfw: 0, frames: 0 });
     const v = await cachedVerdict(d1, "aa");
@@ -41,5 +48,7 @@ describe("AI budget", () => {
     expect(verdictCovers({ nsfw: 1, frames: 0 }, true)).toBe(true);
     expect(await cachedVerdict(d1, "aa", Math.floor(Date.now() / 1000) + 31 * 86400)).toBeNull();
     db.close();
+    // no count, no call
+    expect(await takeCall(d1, budget, 3)).toBe(false);
   });
 });
