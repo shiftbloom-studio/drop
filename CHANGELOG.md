@@ -5,7 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Changed
-- The image check uses at most 1,000 Workers AI neurons a day by default (was 5,000). GIFs without a token can have up to 38 frames at that limit.
+- The image check uses at most 1,000 Workers AI neurons a day by default (was 5,000). GIFs without a token can have up to 38 different frames at that limit; a frame that repeats pixel for pixel is counted and checked once.
 
 ### Fixed
 - Parallel image checks can no longer run past the daily limit together, and no check runs when the count can't be read.
