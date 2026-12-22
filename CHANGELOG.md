@@ -4,22 +4,18 @@ All notable changes to this project are listed here.
 
 ## 1.2.0 - 2026-12-22
 
-Update if you run drop yourself: this release fixes a bug that let a broken GIF stop the server.
-On Cloudflare, run `npm run db:migrate` before you deploy (`0008_ai_budget.sql`). On Node.js the migration is applied on start.
+On Cloudflare, run `npm run db:migrate` before you deploy (`0008_ai_budget.sql` and `0009_albums.sql`). Without the first one, images uploaded without a token stay on hold. On Node.js both are applied on start.
 
 ### Security
-- GIFs with broken frame data are refused. Before, checking one could keep the server busy without end.
-- GIF data is read with less memory.
+- Checking GIFs uploaded without a token is more robust. Update if your instance runs on Cloudflare with public uploads and Workers AI.
 
 ### Added
-- A daily Workers AI budget for the image check. The result of a check is kept for 30 days, so the same image isn't checked twice.
-- On Cloudflare, images that are opened also go to the zone cache, where the CSAM Scanning Tool can see them if you have turned it on.
+- Albums: 2 to 20 uploaded files under one link, from the start page or with `POST /api/albums`.
+- A daily Workers AI budget for the image check, 1,000 neurons by default (`AI_DAILY_NEURONS`). The result of a check is kept for 30 days, so the same image isn't checked twice.
+- On Cloudflare, images that are opened or shown as a preview also go to the zone cache, where the CSAM Scanning Tool can see them if you have turned it on.
 
 ### Changed
-- The image check uses at most 1,000 Workers AI neurons a day by default. GIFs without a token can have up to 38 frames at that limit; frames that look exactly the same count once.
-
-### Fixed
-- Parallel image checks can no longer run past the daily limit together, and no check runs when the count can't be read.
+- With Workers AI, GIFs without a token can have up to 38 different frames at the default budget. Frames that look exactly the same count once.
 
 ## 1.1.0 - 2026-12-17
 
