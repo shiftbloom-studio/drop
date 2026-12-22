@@ -2,10 +2,21 @@
 
 All notable changes to this project are listed here.
 
-## Unreleased
+## 1.2.0 - 2026-12-22
+
+Update if you run drop yourself: this release fixes a bug that let a broken GIF stop the server.
+On Cloudflare, run `npm run db:migrate` before you deploy (`0008_ai_budget.sql`). On Node.js the migration is applied on start.
+
+### Security
+- GIFs with broken frame data are refused. Before, checking one could keep the server busy without end.
+- GIF data is read with less memory.
+
+### Added
+- A daily Workers AI budget for the image check. The result of a check is kept for 30 days, so the same image isn't checked twice.
+- On Cloudflare, images that are opened also go to the zone cache, where the CSAM Scanning Tool can see them if you have turned it on.
 
 ### Changed
-- The image check uses at most 1,000 Workers AI neurons a day by default (was 5,000). GIFs without a token can have up to 38 different frames at that limit; a frame that repeats pixel for pixel is counted and checked once.
+- The image check uses at most 1,000 Workers AI neurons a day by default. GIFs without a token can have up to 38 frames at that limit; frames that look exactly the same count once.
 
 ### Fixed
 - Parallel image checks can no longer run past the daily limit together, and no check runs when the count can't be read.
