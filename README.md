@@ -11,6 +11,7 @@ drop is where shiftbloom studio's screenshots go before they get sent anywhere. 
 - Every upload gets a page, a raw link and a download link. Videos support seeking, and links unfurl in Discord and Slack.
 - Pastes get syntax highlighting and a raw view.
 - Short links are plain 302 redirects.
+- Several files can share one link: an album shows 2 to 20 of them on one page.
 - Every item can expire: `10m`, `1h`, `1d`, `7d`, `30d`, `90d`, `1y`, `never`, or a custom value like `12h` or `2w`. An hourly cron cleans up.
 - A queue job makes a 480px WebP thumbnail with the Images binding and asks Workers AI for alt text and an NSFW flag.
 - Each upload comes with its own deletion URL, which ShareX picks up on its own.
@@ -185,6 +186,8 @@ All `/api/*` routes need `Authorization: Bearer <token>`. `X-API-Key: <token>` a
 | `PUT` | `/api/upload?filename=x.mp4` | raw bytes | streamed to R2, up to `MAX_STREAM_MB` |
 | `POST` | `/api/paste` | JSON `{content, lang, title, expires}`, form `content`, or raw text | |
 | `POST` | `/api/shorten` | JSON `{url, expires}`, form `url`, or raw text | |
+| `POST` | `/api/albums` | JSON `{items: ["aB3dE", …]}` | 2 to 20 of your own files under one link, see [Albums](#albums) |
+| `DELETE` | `/api/albums/:id` | | deletes the album, not its files |
 | `GET` | `/api/list?limit=50&kind=file` | | your recent items + totals (each token sees only its own; the master token also sees items from before owners were recorded) |
 | `GET` / `DELETE` | `/api/items/:id` | | `POST /api/items/:id?reanalyze` re-queues AI |
 | `GET` | `/api/sharex?type=upload\|paste\|shorten` | | ready-made `.sxcu` |
@@ -199,7 +202,19 @@ You can also send the expiry as an `X-Expires` header. Response:
 
 Without a token, the start page uses `POST /api/public/upload` (multipart `file`) and `POST /api/public/paste` (JSON `{content, lang, title, expires}`). Both need a fresh Turnstile token in the `X-Turnstile` header and only exist while [public uploads](#public-uploads) are on.
 
-Public routes: `/:id` (view page or redirect), `/:id/raw`, `/:id.ext` (direct link), `/:id/dl`, `/:id/thumb`, `/d/:id/:deleteToken`.
+Public routes: `/:id` (view page or redirect), `/:id/raw`, `/:id.ext` (direct link), `/:id/dl`, `/:id/thumb`, `/d/:id/:deleteToken`, `/a/:id` (album), `/d/a/:id/:deleteToken`.
+
+### Albums
+
+Upload the files first, then send their ids in the order you want:
+
+```sh
+curl -H "Authorization: Bearer $DROP_TOKEN" --json '{"items":["aB3dE","fG4hJ"]}' https://drop.example.com/api/albums
+```
+
+The answer has `url` (`/a/` plus 12 characters) and `delete`. A token can only add its own files, and pastes and short links can't go into an album. The page looks up every file on each visit: deleted, expired and held files don't show, and an album whose last file is gone answers 404. Deleting an album keeps the files.
+
+On the start page the button appears once two files are uploaded. Without a token it uses `POST /api/public/albums`, where each item is `{id, token}` with the code from its deletion link, and it counts as one upload toward the limits below. Albums need migration `0009_albums.sql`.
 
 ### ShareX
 

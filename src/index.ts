@@ -6,13 +6,14 @@
  */
 import { accessLog } from "./accesslog";
 import { phAi, phCapture, phException, phProxy, phScriptTag, sizeBucket, type PostHogEnv } from "./posthog";
-import { landingPage, viewPage, notFoundPage, handleAsset, heldPage, checkingPage, deletePage, legalPage, configureUi, requestPage, requestSentPage, requestStatusPage, tokenShownPage } from "./ui.js";
+import { landingPage, viewPage, notFoundPage, handleAsset, heldPage, checkingPage, deletePage, legalPage, configureUi, requestPage, requestSentPage, requestStatusPage, tokenShownPage, albumPage, deleteAlbumPage } from "./ui.js";
 import { CLAIM_WINDOW, KEEP_REQUESTS, MAX_PENDING, isClaimCode, newApiToken, newClaimCode, readRequestForm, requestState, verifyTurnstile, type RequestRow } from "./requests";
 import { imageEnd, gifInfo, gifFrames, encodePng, isAnimatedStill } from "./frames";
 import { sniff, blockReason, effectiveType, INLINE_TYPES, stripJpegLocation, stripPngLocation, inspectZip } from "./safety";
 import { brandFrom, type BrandEnv } from "./brand";
 import { callsFor, cachedVerdict, dailyBudget, framesWithin, neuronsUsed, pruneAiTables, storeVerdict, takeCall, verdictCovers, withinBudget } from "./aibudget";
 import { CHECKING, NOT_CHECKED, limitKey, PUBLIC_ACTION, PUBLIC_ID_LENGTH, PUBLIC_OWNER, PUBLIC_PREFIX, publicEnabled, publicExpiry, publicLimits, publicTypeAllowed, publicNameMatches, PUBLIC_TYPES, PUBLIC_GIF_MAX_FRAMES, PUBLIC_GIF_MAX_PIXELS, PUBLIC_GIF_MAX_WORK, usageKey, utcDay, withinDailyCap, type PublicEnv, type PublicLimits } from "./public";
+import { albumFiles, createAlbum, deleteAlbum, getAlbum, missingFiles, pruneAlbums, readAlbumItems } from "./albums";
 import { mandatePrincipal, type MandateEnv } from "./mandate";
 import { randomString, timingSafeEqual, parseExpiry, extOf, isAuthed, isNamedToken, requestToken, sha256Hex, tokenUsable, sanitizeName, robotsTxt, trimTrailingSlashes, ownerFilter, canManage, MASTER_OWNER, type Principal } from "./util";
 
@@ -355,6 +356,19 @@ async function handleShorten(req: Request, env: Env, p: Principal, ctx?: Executi
   return json(links(req, it), 201);
 }
 
+/** Puts files that were uploaded before under one link (see albums.ts). Only the uploader's own files are accepted. */
+async function handleAlbum(req: Request, env: Env, p: Principal) {
+  if (Number(req.headers.get("content-length") || 0) > 16384) return err(413, "that list is too long");
+  const wanted = readAlbumItems(await req.json().catch(() => null));
+  if ("error" in wanted) return err(400, wanted.error);
+  const now = Math.floor(Date.now() / 1000);
+  const missing = await missingFiles(env.DB, wanted, p, now);
+  if (missing.length) return json({ error: `not found among your files: ${missing.join(", ")}`, missing }, 404);
+  const album = await createAlbum(env.DB, wanted.map((w) => w.id), p.owner, now);
+  const b = baseUrl(req);
+  return json({ id: album.id, kind: "album", url: `${b}/a/${album.id}`, delete: `${b}/d/a/${album.id}/${album.delete_token}`, items: wanted.map((w) => w.id) }, 201);
+}
+
 // The .sxcu carries the token it was requested with, so a named token yields a config that
 // stops working when that token expires or is revoked.
 function sharexConfig(req: Request, token: string, type: string) {
@@ -553,6 +567,20 @@ async function serveView(req: Request, env: Env, ctx: ExecutionContext, it: Item
   });
 }
 
+async function serveAlbum(req: Request, env: Env, id: string) {
+  const album = await getAlbum(env.DB, id);
+  const files = album ? await albumFiles(env.DB, album, Math.floor(Date.now() / 1000)) : [];
+  if (!album || !files.length) return (await missLimited(req, env)) ?? notFound();
+  const open = files.filter((it) => !it.blocked);
+  if (!open.length) {
+    if (files.some((it) => it.blocked === CHECKING)) return new Response(checkingPage(), { status: 503, headers: { ...htmlHeaders("no-store"), "retry-after": "5", refresh: "5" } });
+    return new Response(heldPage(), { status: 451, headers: htmlHeaders("no-store") });
+  }
+  // never cached: a file that was just deleted or put on hold is gone from the next page load
+  const page = albumPage({ id, url: `${baseUrl(req)}/a/${id}` }, open.map((it) => ({ it, ...links(req, it) })), files.length - open.length);
+  return new Response(page, { headers: htmlHeaders("no-store") });
+}
+
 // ---------- background jobs ----------
 function toBase64(buf: ArrayBuffer) {
   const bytes = new Uint8Array(buf);
@@ -733,11 +761,12 @@ async function cleanup(env: Env) {
   // daily counters of public uploads are only needed for the current day
   await env.DB.prepare("DELETE FROM public_usage WHERE day < ?").bind(utcDay() - 1).run().catch(() => null); // table missing until migration 0007
   await pruneAiTables(env.DB);
+  await pruneAlbums(env.DB).catch(() => null); // tables missing until migration 0009
   return expired;
 }
 
 // ---------- public uploads (no token) ----------
-async function handlePublic(req: Request, env: Env, ctx: ExecutionContext, url: URL, kind: "upload" | "paste"): Promise<Response> {
+async function handlePublic(req: Request, env: Env, ctx: ExecutionContext, url: URL, kind: "upload" | "paste" | "album"): Promise<Response> {
   if (!publicEnabled(env)) return err(404, "unknown endpoint");
   if (req.method !== "POST") return err(405, "method not allowed");
   const lim = publicLimits(env);
@@ -755,7 +784,7 @@ async function handlePublic(req: Request, env: Env, ctx: ExecutionContext, url: 
   if (!(await verifyTurnstile(env.TURNSTILE_SECRET!, req.headers.get("x-turnstile") || "", req.headers.get("cf-connecting-ip"), fetch, PUBLIC_ACTION, url.hostname)))
     return err(403, "We couldn\u2019t confirm you\u2019re a person. Try again.");
   const who: Principal = { token: "", owner: PUBLIC_OWNER, master: false };
-  const res = kind === "upload" ? await handleUpload(req, env, ctx, who, lim) : await handlePaste(req, env, who, lim, ctx);
+  const res = kind === "upload" ? await handleUpload(req, env, ctx, who, lim) : kind === "album" ? await handleAlbum(req, env, who) : await handlePaste(req, env, who, lim, ctx);
   if (res.status === 201)
     await env.DB.prepare("INSERT INTO public_usage (key, day, uploads, bytes) VALUES (?, ?, 1, ?) ON CONFLICT (key, day) DO UPDATE SET uploads = uploads + 1, bytes = bytes + excluded.bytes")
       .bind(key, day, len).run();
@@ -829,6 +858,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
   if (path === "/api/public/upload" || path === "/api/public/paste") return handlePublic(req, env, ctx, url, path === "/api/public/upload" ? "upload" : "paste");
 
+  // an album without a token counts as one more upload: same Turnstile check, rate limit and daily cap
+  if (path === "/api/public/albums") return handlePublic(req, env, ctx, url, "album");
+
   if (path.startsWith("/api/")) {
     const viaMandate = mandatePrincipal(req, env);
     // refused mandates count toward the same per-IP limit as wrong tokens
@@ -850,6 +882,14 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return err(403, "a mandate covers upload, list and delete only");
     if (path === "/api/paste" && m === "POST") return handlePaste(req, env, who, undefined, ctx);
     if (path === "/api/shorten" && m === "POST") return handleShorten(req, env, who, ctx);
+    if (path === "/api/albums" && m === "POST") return handleAlbum(req, env, who);
+    const am = /^\/api\/albums\/([A-Za-z0-9]+)$/.exec(path);
+    if (am && m === "DELETE") {
+      const album = await getAlbum(env.DB, am[1]);
+      if (!album || !canManage(who, album.owner)) return err(404, "not found");
+      await deleteAlbum(env.DB, album.id);
+      return json({ deleted: album.id });
+    }
     if (path === "/api/list" && m === "GET") return handleList(req, env, who);
     if (path === "/api/sharex" && m === "GET") return sharexConfig(req, who.token, url.searchParams.get("type") || "upload");
     const im = /^\/api\/items\/([A-Za-z0-9]+)$/.exec(path);
@@ -885,6 +925,18 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return new Response(deletePage(it.name || it.id, true), { headers: htmlHeaders("no-store") });
   }
 
+  const delAlbum = /^\/d\/a\/([A-Za-z0-9]+)\/([A-Za-z0-9]+)$/.exec(path);
+  if (delAlbum && (m === "GET" || m === "POST" || m === "DELETE")) {
+    const album = await getAlbum(env.DB, delAlbum[1]);
+    if (!album || !timingSafeEqual(album.delete_token, delAlbum[2])) return (await missLimited(req, env)) ?? err(404, "not found");
+    if (m === "GET") return new Response(deleteAlbumPage(false), { headers: htmlHeaders("no-store") });
+    await deleteAlbum(env.DB, album.id);
+    if (m === "DELETE") return new Response(`deleted ${album.id}\n`, { headers: { "content-type": "text/plain" } });
+    return new Response(deleteAlbumPage(true), { headers: htmlHeaders("no-store") });
+  }
+
+  const av = /^\/a\/([A-Za-z0-9]+)$/.exec(path);
+  if (av && (m === "GET" || m === "HEAD")) return serveAlbum(req, env, av[1]);
 
   const v = /^\/([A-Za-z0-9]{3,16})(?:\.[A-Za-z0-9]{1,8})?(?:\/(raw|dl|thumb)(?:\.[A-Za-z0-9]{1,8})?)?$/.exec(path);
   if (v && (m === "GET" || m === "HEAD")) {
@@ -895,7 +947,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (it.blocked) return new Response(heldPage(), { status: 451, headers: htmlHeaders("no-store") });
     // "/id.png" (ShareX-style direct link) behaves like /id/raw
     const direct = !sub && path.includes(".");
-    if (sub === "thumb") return serveThumb(req, env, it);
+    if (sub === "thumb") {
+      // an album shows previews only, so the original has to reach the scanner from here too
+      feedCsamScan(req, env, ctx, it);
+      return serveThumb(req, env, it);
+    }
     if (sub === "raw" || sub === "dl" || direct) {
       if (it.kind === "link") return Response.redirect(it.target!, 302);
       feedCsamScan(req, env, ctx, it);

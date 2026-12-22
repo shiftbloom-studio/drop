@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bloom, deletePage, faviconSvg, landingPage, legalPage, notFoundPage, viewPage } from "../src/html";
+import { albumPage, bloom, deletePage, faviconSvg, landingPage, legalPage, notFoundPage, viewPage } from "../src/html";
 import type { Item } from "../src/index";
 import { inlineScripts } from "./inline-scripts";
 
@@ -37,6 +37,14 @@ describe("pages", () => {
   it("hides og:image for flagged images", () => {
     expect(viewPage(item(), links, null)).toContain("og:image");
     expect(viewPage(item({ nsfw: 1 }), links, null)).not.toContain("og:image");
+  });
+  it("escapes names in an album and keeps sensitive pictures out of it and its preview", () => {
+    const file = (over: Partial<Item>) => ({ it: item(over), ...links, raw: `https://drop.test/${over.id}/raw.png`, thumbnail: `https://drop.test/${over.id}/thumb` });
+    const html = albumPage({ id: "x", url: "https://drop.test/a/x" }, [file({ id: "sens1", nsfw: 1 }), file({ id: "fine1", name: "<b>.png" })], 0);
+    expect(html).not.toContain("sens1/thumb");
+    expect(html).not.toContain("sens1/raw");
+    expect(html).toContain('og:image" content="https://drop.test/fine1/raw.png"');
+    expect(html).not.toContain("<b>.png");
   });
   it("renders landing and 404", () => {
     expect(landingPage("drop.test")).toContain("drop.test");
