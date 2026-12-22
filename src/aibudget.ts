@@ -1,8 +1,8 @@
 /**
  * Cost guards for the Workers AI image check.
  *
- * - A daily budget in neurons (AI_DAILY_NEURONS, default 5000, "0" = no cap). Every model call counts
- *   against it with a fixed estimate. Once it is spent, uploads without a token that need the check are
+ * - A daily budget in neurons (AI_DAILY_NEURONS, default 1000, "0" = no cap). Every model call takes
+ *   a fixed estimate out of it before it is made, so parallel checks can't run past it together. Once it is spent, uploads without a token that need the check are
  *   refused until the next UTC day, and a check that runs out half way leaves the image on hold. Images
  *   uploaded with a token are stored without alt text and NSFW flag instead. No image is ever shown
  *   without the check it would otherwise get.
@@ -15,8 +15,8 @@ import { utcDay } from "./public";
 
 /** Neurons one moondream call costs, rounded up from measured use (about 21 per call, Dec 2026). */
 export const NEURONS_PER_CALL = 25;
-/** Default daily budget: about 100 still images or one long GIF plus a few dozen stills. */
-export const DEFAULT_DAILY_NEURONS = 5000;
+/** Default daily budget: 20 still images. A tenth of the 10,000 neurons Workers AI gives an account for free each day. */
+export const DEFAULT_DAILY_NEURONS = 1000;
 /** How long a cached verdict is reused. */
 export const VERDICT_TTL_SECONDS = 30 * 86400;
 
@@ -31,6 +31,9 @@ export function dailyBudget(env: BudgetEnv) {
 /** Model calls the check of one image needs: alt text and the question, plus one per GIF frame for uploads without a token. */
 export const callsFor = (frames = 0) => 2 + Math.max(0, frames);
 
+/** The most GIF frames a whole day's budget can check. */
+export const framesWithin = (budget: number) => (budget === 0 ? Infinity : Math.max(0, Math.floor(budget / NEURONS_PER_CALL) - callsFor()));
+
 /** Is there room for `calls` more model calls today? */
 export function withinBudget(used: number, calls: number, budget: number) {
   return budget === 0 || used + calls * NEURONS_PER_CALL <= budget;
@@ -43,10 +46,23 @@ export async function neuronsUsed(db: DB, day = utcDay()) {
   return row?.neurons ?? 0;
 }
 
-/** Counts `calls` model calls against today's budget. */
-export async function spendNeurons(db: DB, calls = 1, day = utcDay()) {
-  await db.prepare("INSERT INTO ai_usage (day, neurons) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET neurons = neurons + excluded.neurons")
-    .bind(day, calls * NEURONS_PER_CALL).run().catch(() => null); // table missing until migration 0008
+/**
+ * Takes one model call out of today's budget; false when it doesn't fit, and then the call must not be made.
+ * One statement checks and counts, so two checks can't both take the last call. With a budget, a count that
+ * can't be read or written means no call.
+ */
+export async function takeCall(db: DB, budget: number, day = utcDay()): Promise<boolean> {
+  try {
+    const row = await db.prepare(
+      `INSERT INTO ai_usage (day, neurons) SELECT ?1, ?2 WHERE ?3 = 0 OR ?2 <= ?3
+       ON CONFLICT (day) DO UPDATE SET neurons = neurons + ?2 WHERE ?3 = 0 OR neurons + ?2 <= ?3
+       RETURNING neurons`,
+    ).bind(day, NEURONS_PER_CALL, budget).first<{ neurons: number }>();
+    return !!row;
+  } catch (e) {
+    console.error("AI budget: count failed", String(e));
+    return budget === 0;
+  }
 }
 
 export type Verdict = { nsfw: number; frames: number };

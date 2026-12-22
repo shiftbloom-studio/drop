@@ -11,7 +11,7 @@ import { CLAIM_WINDOW, KEEP_REQUESTS, MAX_PENDING, isClaimCode, newApiToken, new
 import { imageEnd, gifInfo, gifFrames, encodePng, isAnimatedStill } from "./frames";
 import { sniff, blockReason, effectiveType, INLINE_TYPES, stripJpegLocation, stripPngLocation, inspectZip } from "./safety";
 import { brandFrom, type BrandEnv } from "./brand";
-import { callsFor, cachedVerdict, dailyBudget, neuronsUsed, pruneAiTables, spendNeurons, storeVerdict, verdictCovers, withinBudget } from "./aibudget";
+import { callsFor, cachedVerdict, dailyBudget, framesWithin, neuronsUsed, pruneAiTables, storeVerdict, takeCall, verdictCovers, withinBudget } from "./aibudget";
 import { CHECKING, NOT_CHECKED, limitKey, PUBLIC_ACTION, PUBLIC_ID_LENGTH, PUBLIC_OWNER, PUBLIC_PREFIX, publicEnabled, publicExpiry, publicLimits, publicTypeAllowed, publicNameMatches, PUBLIC_TYPES, PUBLIC_GIF_MAX_FRAMES, PUBLIC_GIF_MAX_PIXELS, PUBLIC_GIF_MAX_WORK, usageKey, utcDay, withinDailyCap, type PublicEnv, type PublicLimits } from "./public";
 import { mandatePrincipal, type MandateEnv } from "./mandate";
 import { randomString, timingSafeEqual, parseExpiry, extOf, isAuthed, isNamedToken, requestToken, sha256Hex, tokenUsable, sanitizeName, robotsTxt, trimTrailingSlashes, ownerFilter, canManage, MASTER_OWNER, type Principal } from "./util";
@@ -27,7 +27,7 @@ export interface Env extends BrandEnv, PublicEnv, MandateEnv, PostHogEnv {
   MAX_MULTIPART_MB?: string;
   MAX_STREAM_MB?: string;
   AI_MODEL?: string;
-  /** Daily budget of the image check in neurons (default 5000, "0" = no cap). */
+  /** Daily budget of the image check in neurons (default 1000, "0" = no cap). */
   AI_DAILY_NEURONS?: string;
   /** Rate limiters (optional): failed token attempts and unknown ids, both per IP. */
   AUTH_RL?: RateLimit;
@@ -245,8 +245,11 @@ async function handleUpload(req: Request, env: Env, ctx: ExecutionContext, p: Pr
       if (bad) return err(bad.status, bad.message);
       // an image without a token opens only after the AI check, so it isn't taken once today's budget is spent
       if (env.AI && IMAGE_TYPES.test(mime)) {
-        const calls = callsFor(mime === "image/gif" ? gifInfo(bytes)?.frames ?? 0 : 0);
-        if (!withinBudget(await neuronsUsed(env.DB), calls, dailyBudget(env)))
+        const frames = mime === "image/gif" ? gifInfo(bytes)?.frames ?? 0 : 0;
+        const budget = dailyBudget(env);
+        const fits = framesWithin(budget);
+        if (frames > fits && fits > 0) return err(413, `Without a token, GIFs can have up to ${fits} frames. ${name} is too long to check.`);
+        if (!withinBudget(await neuronsUsed(env.DB), callsFor(frames), budget))
           return err(503, "Images without a token can\u2019t be checked any more today. Try again tomorrow, or upload with a token.");
       }
       // anything appended after the image itself (an archive behind a JPEG, say) is cut off
@@ -611,11 +614,7 @@ async function analyze(env: Env, id: string, fresh = false) {
     const pick = (r: any, k: string) => r?.[k] ?? r?.result?.[k];
     const budget = dailyBudget(env);
     // every call is counted first; once the budget is spent the check stops and counts as not run
-    const take = async () => {
-      if (!withinBudget(await neuronsUsed(env.DB), 1, budget)) return false;
-      await spendNeurons(env.DB);
-      return true;
-    };
+    const take = () => takeCall(env.DB, budget);
     let framesDone = 0;
     if (await take()) {
       try {
