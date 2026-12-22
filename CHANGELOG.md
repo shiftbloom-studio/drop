@@ -17,6 +17,10 @@ On Cloudflare, run `npm run db:migrate` before you deploy (`0008_ai_budget.sql` 
 ### Changed
 - With Workers AI, GIFs without a token can have up to 38 different frames at the default budget. Frames that look exactly the same count once.
 
+### Fixed
+- Raw uploads (`PUT /api/upload`) go through the same metadata step as form uploads.
+- Background jobs tidy up after items that were deleted while the job was running.
+
 ## 1.1.0 - 2026-12-17
 
 ### Security
