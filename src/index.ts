@@ -8,7 +8,7 @@ import { accessLog } from "./accesslog";
 import { phAi, phCapture, phException, phProxy, phScriptTag, sizeBucket, type PostHogEnv } from "./posthog";
 import { landingPage, viewPage, notFoundPage, handleAsset, heldPage, checkingPage, deletePage, legalPage, configureUi, requestPage, requestSentPage, requestStatusPage, tokenShownPage } from "./ui.js";
 import { CLAIM_WINDOW, KEEP_REQUESTS, MAX_PENDING, isClaimCode, newApiToken, newClaimCode, readRequestForm, requestState, verifyTurnstile, type RequestRow } from "./requests";
-import { imageEnd, gifInfo, gifFrames, encodePng, isAnimatedStill } from "./frames";
+import { imageEnd, distinctFrames, gifInfo, gifFrames, encodePng, isAnimatedStill } from "./frames";
 import { sniff, blockReason, effectiveType, INLINE_TYPES, stripJpegLocation, stripPngLocation, inspectZip } from "./safety";
 import { brandFrom, type BrandEnv } from "./brand";
 import { callsFor, cachedVerdict, dailyBudget, framesWithin, neuronsUsed, pruneAiTables, storeVerdict, takeCall, verdictCovers, withinBudget } from "./aibudget";
@@ -245,11 +245,14 @@ async function handleUpload(req: Request, env: Env, ctx: ExecutionContext, p: Pr
       if (bad) return err(bad.status, bad.message);
       // an image without a token opens only after the AI check, so it isn't taken once today's budget is spent
       if (env.AI && IMAGE_TYPES.test(mime)) {
-        const frames = mime === "image/gif" ? gifInfo(bytes)?.frames ?? 0 : 0;
+        let frames = mime === "image/gif" ? gifInfo(bytes)?.frames ?? 0 : 0;
         const budget = dailyBudget(env);
         const fits = framesWithin(budget);
-        if (frames > fits && fits > 0) return err(413, `Without a token, GIFs can have up to ${fits} frames. ${name} is too long to check.`);
-        if (!withinBudget(await neuronsUsed(env.DB), callsFor(frames), budget))
+        const used = await neuronsUsed(env.DB);
+        // repeated frames are checked once; telling them apart means decoding, so only when the plain count doesn't fit
+        if (frames && withinBudget(used, callsFor(), budget) && !withinBudget(used, callsFor(frames), budget)) frames = await distinctFrames(bytes, fits).catch(() => frames);
+        if (frames > fits && fits > 0) return err(413, `Without a token, GIFs can have up to ${fits} different frames. ${name} is too long to check.`);
+        if (!withinBudget(used, callsFor(frames), budget))
           return err(503, "Images without a token can\u2019t be checked any more today. Try again tomorrow, or upload with a token.");
       }
       // anything appended after the image itself (an archive behind a JPEG, say) is cut off
@@ -640,7 +643,7 @@ async function analyze(env: Env, id: string, fresh = false) {
       try {
         const gif = new Uint8Array(await (await env.FILES.get(it.r2_key))!.arrayBuffer());
         let frames = 0;
-        for (const f of gifFrames(gif)) {
+        for await (const f of gifFrames(gif)) {
           frames++;
           if (!(await take())) { checked = false; console.warn("gif frame check stopped: daily AI budget spent", id); break; }
           const png = await encodePng(f.width, f.height, f.rgb);

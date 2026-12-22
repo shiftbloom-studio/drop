@@ -184,10 +184,11 @@ function lzw(min: number, data: Uint8Array, count: number): Uint8Array {
 }
 
 /**
- * Every frame of a GIF as it is shown (composited, transparency over white), scaled down to at most
- * `max` pixels on the long side. Frames that look exactly like the one before are skipped.
+ * The canvas (RGBA, full size) after every frame of a GIF that shows something new. A frame is skipped only
+ * when its canvas is byte for byte one that came before, compared by SHA-256. The yielded canvas is reused
+ * for the next frame, so read it before going on.
  */
-export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number; height: number; rgb: Uint8Array }> {
+async function* distinctCanvases(b: Uint8Array): AsyncGenerator<{ W: number; H: number; canvas: Uint8Array }> {
   const W = u16le(b, 6), H = u16le(b, 8);
   if (!W || !H) return;
   let p = 13;
@@ -195,9 +196,7 @@ export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number;
   if (b[10] & 0x80) { const n = 3 * (1 << ((b[10] & 7) + 1)); gct = b.subarray(p, p + n); p += n; }
   const canvas = new Uint8Array(W * H * 4); // RGBA, starts transparent
   let trans = -1, disposal = 0;
-  const scale = Math.min(1, max / Math.max(W, H));
-  const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
-  let lastKey = "";
+  const seen = new Set<string>();
   const sub = () => {
     const parts: Uint8Array[] = [];
     while (p < b.length && b[p] !== 0) { parts.push(b.subarray(p + 1, p + 1 + b[p])); p += b[p] + 1; }
@@ -244,7 +243,31 @@ export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number;
         canvas[q] = ct[c * 3]; canvas[q + 1] = ct[c * 3 + 1]; canvas[q + 2] = ct[c * 3 + 2]; canvas[q + 3] = 255;
       }
     }
-    // the frame as shown, flattened on white and scaled (nearest neighbour is enough for the check)
+    const key = new Uint8Array(await crypto.subtle.digest("SHA-256", canvas)).join();
+    if (!seen.has(key)) { seen.add(key); yield { W, H, canvas }; }
+    if (disposal === 2) {
+      for (let y = fy; y < Math.min(H, fy + fh); y++) canvas.fill(0, (y * W + fx) * 4, (y * W + Math.min(W, fx + fw)) * 4);
+    } else if (before) before.forEach((row, r) => canvas.set(row, ((fy + r) * W + fx) * 4));
+    trans = -1; disposal = 0;
+  }
+}
+
+/** How many frames of a GIF gifFrames gives. Stops counting once there are more than `max`. */
+export async function distinctFrames(b: Uint8Array, max: number): Promise<number> {
+  let n = 0;
+  for await (const _ of distinctCanvases(b)) if (++n > max) break;
+  return n;
+}
+
+/**
+ * Every distinct frame of a GIF as it is shown (composited, transparency over white), scaled down to at most
+ * `max` pixels on the long side.
+ */
+export async function* gifFrames(b: Uint8Array, max = 512): AsyncGenerator<{ width: number; height: number; rgb: Uint8Array }> {
+  for await (const { W, H, canvas } of distinctCanvases(b)) {
+    const scale = Math.min(1, max / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
+    // flattened on white and scaled (nearest neighbour is enough for the check)
     const rgb = new Uint8Array(w * h * 3);
     for (let y = 0; y < h; y++) {
       const sy = Math.min(H - 1, Math.floor(y / scale));
@@ -255,12 +278,7 @@ export function* gifFrames(b: Uint8Array, max = 512): Generator<{ width: number;
         rgb[o] = canvas[q] * a + 255 * (1 - a); rgb[o + 1] = canvas[q + 1] * a + 255 * (1 - a); rgb[o + 2] = canvas[q + 2] * a + 255 * (1 - a);
       }
     }
-    const key = quickHash(rgb);
-    if (key !== lastKey) { lastKey = key; yield { width: w, height: h, rgb }; }
-    if (disposal === 2) {
-      for (let y = fy; y < Math.min(H, fy + fh); y++) canvas.fill(0, (y * W + fx) * 4, (y * W + Math.min(W, fx + fw)) * 4);
-    } else if (before) before.forEach((row, r) => canvas.set(row, ((fy + r) * W + fx) * 4));
-    trans = -1; disposal = 0;
+    yield { width: w, height: h, rgb };
   }
 }
 
@@ -269,12 +287,6 @@ function rowOrder(h: number, interlaced: boolean): number[] {
   const rows: number[] = [];
   for (const [start, step] of [[0, 8], [4, 8], [2, 4], [1, 2]]) for (let y = start; y < h; y += step) rows.push(y);
   return rows;
-}
-
-function quickHash(b: Uint8Array): string {
-  let h1 = 0x811c9dc5, h2 = 0x1b873593;
-  for (let i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619); h2 = Math.imul(h2 + b[i], 2654435761) ^ (h2 >>> 13); }
-  return `${b.length}:${h1 >>> 0}:${h2 >>> 0}`;
 }
 
 // ---------- PNG encoding ----------
