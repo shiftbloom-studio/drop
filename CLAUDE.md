@@ -2,7 +2,7 @@
 
 ## What this is
 
-`drop`: a ShareX-compatible file host, pastebin and URL shortener at https://drop.shiftbloom.studio. One Cloudflare
+`drop`: a ShareX-compatible file host, pastebin and URL shortener, self-hosted. One Cloudflare
 Worker, or the same code as one Node.js process (Docker image included). Five-character links on your own domain.
 MIT licensed.
 
