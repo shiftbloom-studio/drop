@@ -2,9 +2,9 @@
 
 Private file sharing on Cloudflare. Upload, get a link, it expires. Malware and content checks built in.
 
-**Live:** [drop.shiftbloom.studio](https://drop.shiftbloom.studio) · **License:** MIT
+**License:** MIT · self-hosted on Cloudflare or Node.js
 
-drop is where shiftbloom studio's screenshots go before they get sent anywhere. It's one Cloudflare Worker, or one Node.js process if you'd rather run it yourself. Files land in R2 (or a folder on disk) and you get back a five-character link on your own domain. Text pastes and short URLs use the same kind of link, and ShareX can upload to it directly.
+drop is one Cloudflare Worker, or one Node.js process if you'd rather run it on your own machine. Files land in R2 (or a folder on disk) and you get back a five-character link on your own domain. Text pastes and short URLs use the same kind of link, and ShareX can upload to it directly.
 
 ## Features
 
@@ -346,7 +346,7 @@ The same setting also publishes terms of use at `/terms` and `/nutzungsbedingung
 
 ## Design
 
-The UI follows the shiftbloom studio brand book: white paper and ink, Bloom Red `#FF2E52` as the only accent, the Bloom mark drawn as SVG from its construction spec, the shiftbloom studio wordmark, mono labels in small caps and a few sprinkles in the margins. Type is set in Clash Display, General Sans and JetBrains Mono. Motion uses the Bloom Ease `cubic-bezier(.22,1.1,.36,1)`. When you fork, you are welcome to restyle `src/html.ts`. The shiftbloom studio wordmark only appears when `BRAND` is set to `shiftbloom`, which is how drop.shiftbloom.studio runs. Set the `OPERATOR_*` settings for your own name instead.
+The UI follows the shiftbloom studio brand book: white paper and ink, Bloom Red `#FF2E52` as the only accent, the Bloom mark drawn as SVG from its construction spec, the shiftbloom studio wordmark, mono labels in small caps and a few sprinkles in the margins. Type is set in Clash Display, General Sans and JetBrains Mono. Motion uses the Bloom Ease `cubic-bezier(.22,1.1,.36,1)`. When you fork, you are welcome to restyle `src/html.ts`. The shiftbloom studio wordmark only appears when `BRAND` is set to `shiftbloom`. Set the `OPERATOR_*` settings for your own name instead.
 
 `src/ui.ts` ships as its own module (`ui.js`), so you can change the look without touching the API code.
 
