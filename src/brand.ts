@@ -40,6 +40,6 @@ export function brandFrom(env: BrandEnv = {}): Brand {
     operator: name ? { name, url: httpUrl(env.OPERATOR_URL), place: text(env.OPERATOR_PLACE, 40) } : null,
     studioWordmark: false,
     siteTitle: name ? `drop. · ${name}` : "drop.",
-    description: "A small file host, pastebin and URL shortener for ShareX and curl. Every upload gets a five-character link, and the code is open source.",
+    description: "A file host, pastebin and URL shortener for ShareX and curl. Every upload gets a five-character link, and the code is open source.",
   };
 }
