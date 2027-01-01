@@ -219,7 +219,7 @@ ${topbar(`<div class="who"><span class="member">token saved</span><span class="m
 <section class="panel gate anon" aria-labelledby="gate-h">${pub
     ? `
   <h2 id="gate-h">No account, no history.</h2>
-  <p>You can drop files up to ${pub.maxMb} MB and text up to ${pub.pasteKb} KB without a token. Images (GIFs too) and plain text work. Videos, audio and PDFs need a token for now. Only people you send the link to can open it, and it’s gone after 12 hours at the latest.</p>
+  <p>You can drop files up to ${pub.maxMb} MB and text up to ${pub.pasteKb} KB without a token. Images (GIFs too) and plain text work. Videos, audio and PDFs need a token. Only people you send the link to can open it, and it’s gone after 12 hours at the latest.</p>
   <div class="row">${UI.requests ? `<a class="btn ghost" href="/request">Ask for a token</a>` : ""}<a class="btn ghost" href="${esc(sourceUrl())}#self-hosting">Set up your own</a><button`
     : `
   <h2 id="gate-h">This one’s private.</h2>${UI.requests
@@ -536,7 +536,7 @@ body{width:1200px;height:630px;overflow:hidden}
 export function llmsTxt(origin: string) {
   return `# drop
 
-> drop is a small, self-hostable file host, pastebin and URL shortener${BRAND.operator ? `, run here by ${BRAND.operator.name}` : ""}. It runs on Cloudflare Workers or as a Node.js server. Licensed MIT.
+> drop is a self-hostable file host, pastebin and URL shortener${BRAND.operator ? `, run here by ${BRAND.operator.name}` : ""}. It runs on Cloudflare Workers or as a Node.js server. Licensed MIT.
 
 - Purpose: share screenshots, files, text snippets and long URLs as short links; built for ShareX, works with curl.
 - Limits: ${UI.public ? "visitors without a token can upload images and plain text through the start page (Turnstile check, per-IP limits, deleted after 12 hours at the latest); everything else needs an API token" : "uploads need the owner's API token (this is not a public anonymous upload service)"}; viewing is open only to whoever has a link, there is no public listing; items can expire (10m to 1y or never); multipart uploads up to 95 MB, raw PUT up to 500 MB.

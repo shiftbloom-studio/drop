@@ -46,7 +46,7 @@ The same code also runs on Node.js. `src/node/` provides each binding with a loc
 | Queue `JOBS` | in-process queue with retries |
 | Rate limiting | in-memory limiter with the same limits |
 | Cron | hourly timer |
-| Images, Workers AI | not available: no WebP thumbnails, alt text or NSFW flag. Everything else works. |
+| Images, Workers AI | WebP thumbnails, alt text and the NSFW flag come with the Cloudflare version |
 
 | Binding | Type | Default name | Purpose |
 | --- | --- | --- | --- |
@@ -122,7 +122,7 @@ drop.example.com {
 
 Then set `PUBLIC_URL=https://drop.example.com` and `TRUST_PROXY=x-forwarded-for`.
 
-Named tokens come from the command line, since there's no admin screen ([field](https://github.com/shiftbloom-studio/field) does this on Cloudflare):
+Named tokens come from the command line (on Cloudflare, [field](https://github.com/shiftbloom-studio/field) has a screen for them):
 
 ```sh
 npm run token -- create laptop --days 90     # prints the token once
@@ -239,7 +239,7 @@ Besides the `API_TOKEN` secret, drop accepts named tokens. Each one has a label,
 
 Named tokens start with `drop_` and live in the `api_tokens` table (migration `0004_api_tokens.sql`). Only the SHA-256 hash of a token is stored, never the token itself. A token stops working the moment its `expires_at` (unix seconds) has passed or `revoked_at` is set. `last_used_at` is updated at most once a minute.
 
-drop has no screen of its own for issuing them. [field](https://github.com/shiftbloom-studio/field) creates, lists and revokes them through its D1 binding to drop's database. Without field, insert a row yourself:
+[field](https://github.com/shiftbloom-studio/field) creates, lists and revokes them through its D1 binding to drop's database. Without field, insert a row yourself:
 
 ```sh
 TOKEN="drop_$(openssl rand -hex 24)"
