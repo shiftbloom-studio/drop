@@ -134,6 +134,11 @@ describe("drop on Node.js", () => {
     expect(html).toContain(`<link rel="canonical" href="${drop.url}/">`);
   });
 
+  it("takes the headers of a post-quantum mandate, more than Node's default of 16 KB", async () => {
+    const r = await fetch(`${drop.url}/`, { headers: { authorization: `Mandate ${"x".repeat(65_000)}`, "mandate-pop": "x".repeat(5_000) } });
+    expect(r.status).toBe(200);
+  });
+
   it("uploads, serves and deletes a file", async () => {
     const r = await upload("hello from node", "note.txt");
     expect(r.status).toBe(201);

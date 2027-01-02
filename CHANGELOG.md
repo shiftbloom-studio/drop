@@ -7,6 +7,9 @@ All notable changes to this project are listed here.
 ### Added
 - Black out parts of a picture before it's uploaded: tick the option under the drop zone and draw boxes. They're painted into a new file in your browser, and only that file is sent. GIFs and other animated pictures can't be edited.
 
+### Fixed
+- On Node.js, drop takes up to 128 KB of request headers, like on Cloudflare. stem mandates with post-quantum (ML-DSA) signatures need more than Node's 16 KB.
+
 ## 1.2.0 - 2026-12-22
 
 On Cloudflare, run `npm run db:migrate` before you deploy (`0008_ai_budget.sql` and `0009_albums.sql`). Without the first one, images uploaded without a token stay on hold. On Node.js both are applied on start.

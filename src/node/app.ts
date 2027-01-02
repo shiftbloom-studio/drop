@@ -142,7 +142,8 @@ export async function startDrop(o: DropOptions) {
     void ctx.settle();
   }
 
-  const server: Server = createServer((req, res) => {
+  // A stem mandate signed with ML-DSA takes 20 KB of headers and more with helpers. Node stops at 16 KB, Cloudflare at 128 KB.
+  const server: Server = createServer({ maxHeaderSize: 128 * 1024 }, (req, res) => {
     handle(req, res).catch((e) => {
       console.error("request failed", String(e));
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" }).end('{"error":"internal error"}');
